@@ -17,8 +17,10 @@ import { scoreRouteFit, SUGGEST_MIN_SCORE } from "./route-score";
 import { DRIVER_ISSUE, DRIVER_STAGES } from "./stages";
 import { shareOnForStatus, stageEnablesTracking } from "./track";
 import { capacityMatchBlock, placeById, placeFromText } from "./places";
+import { canReleaseBeforePickup } from "./market-client";
 
 export { parseProofPhotos } from "./proof-photos";
+export { canReleaseBeforePickup };
 
 export type CargoItemInput = {
   lengthCm: number;
@@ -714,7 +716,7 @@ export async function cancelOrder(orderId: string, customerId: string) {
 
 /**
  * 车队/管理端取消已成交履约：原单回到 OPEN 匹配大厅，无需客户重新建单。
- * 司机：仅待执行/已匹配；管理端：另可退回运输中（未送达）。
+ * 仅未提货前（待执行/已匹配，且节点未到已提货）可操作。
  */
 export async function releaseAcceptedOrder(
   orderId: string,
@@ -724,11 +726,8 @@ export async function releaseAcceptedOrder(
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order) throw new Error("订单不存在");
 
-  const allowed: OrderStatus[] = [OrderStatus.PENDING_EXECUTION, OrderStatus.MATCHED];
-  if (opts?.asAdmin) allowed.push(OrderStatus.IN_TRANSIT);
-  if (!allowed.includes(order.status)) throw new Error("当前状态不可取消履约回大厅");
-  if (order.status === OrderStatus.IN_TRANSIT && (order.driverStage === "delivered" || order.driverStage === "picked")) {
-    throw new Error("已提货/已送达后不可退回匹配，请联系平台处理");
+  if (!canReleaseBeforePickup(order)) {
+    throw new Error("仅未提货前可取消履约回大厅；已提货后请联系平台处理");
   }
 
   if (!opts?.asAdmin) {

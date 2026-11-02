@@ -11,6 +11,7 @@ import { apiFetch, pathLabel, statusLabel } from "@/lib/client";
 import { useI18n } from "@/components/I18nProvider";
 import { formatVnd } from "@/lib/money";
 import { DriverNavMaps } from "@/components/DriverNavMaps";
+import { canReleaseBeforePickup } from "@/lib/market-client";
 import { DRIVER_ISSUE, DRIVER_STAGES, stageLabel } from "@/lib/stages";
 import { parseProofPhotos } from "@/lib/proof-photos";
 
@@ -123,7 +124,7 @@ export default function DriverOrderDetail() {
       content: (
         <div>
           <Typography.Paragraph type="secondary">
-            {t("driver.release_body", "取消后订单将退回匹配大厅，客户无需重新建单。其他车队可再次接单。")}
+            {t("driver.release_body", "仅未提货前可取消。取消后订单退回匹配大厅，客户无需重新建单。")}
           </Typography.Paragraph>
           <Input.TextArea
             rows={3}
@@ -218,7 +219,7 @@ export default function DriverOrderDetail() {
           {order.orderNo}
         </Typography.Title>
         <Button onClick={() => void copyCrewLink()}>{t("crew.copy_link", "复制司机跟踪链接")}</Button>
-        {["PENDING_EXECUTION", "MATCHED"].includes(order.status) ? (
+        {canReleaseBeforePickup(order) ? (
           <Button danger onClick={releaseOrder}>
             {t("driver.release", "取消履约（退回大厅）")}
           </Button>

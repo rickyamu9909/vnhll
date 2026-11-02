@@ -24,6 +24,7 @@ import { BackButton } from "@/components/BackButton";
 import { OrderProofPhotos } from "@/components/OrderProofPhotos";
 import { useI18n } from "@/components/I18nProvider";
 import { apiFetch, statusLabel, vehicleLabel } from "@/lib/client";
+import { canReleaseBeforePickup } from "@/lib/market-client";
 import { formatVnd } from "@/lib/money";
 
 type Driver = { id: string; name: string; phone: string; status: string; vehicleType: string; plateNumber?: string };
@@ -32,6 +33,7 @@ type OrderDetail = {
   id: string;
   orderNo: string;
   status: string;
+  driverStage?: string | null;
   pickupAddress: string;
   pickupContact: string;
   pickupPhone: string;
@@ -189,7 +191,7 @@ export default function AdminOrderDetailPage() {
           <Button type="primary" icon={<CopyOutlined />} onClick={copyNotify}>
             {t("action.copy_notify", "复制通知消息")}
           </Button>
-          {["PENDING_EXECUTION", "MATCHED", "IN_TRANSIT"].includes(order.status) ? (
+          {canReleaseBeforePickup(order) ? (
             <Button
               danger
               loading={loading}
@@ -200,7 +202,7 @@ export default function AdminOrderDetailPage() {
                   content: (
                     <div>
                       <Typography.Paragraph type="secondary">
-                        {t("admin.release_body", "清除当前承运方，订单重新进入匹配；客户无需建新单。")}
+                        {t("admin.release_body", "仅未提货前可操作。清除当前承运方，订单重新进入匹配；客户无需建新单。")}
                       </Typography.Paragraph>
                       <Input.TextArea
                         rows={3}
