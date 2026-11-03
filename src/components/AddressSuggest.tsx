@@ -24,6 +24,7 @@ export function AddressSuggest({
 
   const search = (text: string) => {
     if (timer.current) clearTimeout(timer.current);
+    form.setFieldsValue(side === "origin" ? { originLat: undefined, originLng: undefined } : { destLat: undefined, destLng: undefined });
     if (!text || text.trim().length < 2) {
       setOptions([]);
       return;

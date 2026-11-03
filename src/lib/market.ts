@@ -11,7 +11,8 @@ import { prisma } from "./prisma";
 import { calcByBps, serializeMoney, toBigIntMoney } from "./money";
 import { genOrderNo } from "./order";
 import { assertOrderRegion } from "./regions";
-import { geocode, routeEstimate } from "./geo";
+import { geocode, geocodeAddress, routeEstimate, validVnCoord } from "./geo";
+import { ensureOrderCoords } from "./order-geo";
 import { volumeFromItems } from "./order-form";
 import { scoreRouteFit, SUGGEST_MIN_SCORE } from "./route-score";
 import { DRIVER_ISSUE, DRIVER_STAGES } from "./stages";
@@ -108,6 +109,16 @@ export function parseOrderBody(body: Record<string, unknown>) {
     destAddress = destAddress || destPlace.address;
     destLat = destPlace.lat;
     destLng = destPlace.lng;
+  }
+  const pickedOrigin = originLat == null ? validVnCoord(body.originLat, body.originLng) : null;
+  if (pickedOrigin) {
+    originLat = pickedOrigin.lat;
+    originLng = pickedOrigin.lng;
+  }
+  const pickedDest = destLat == null ? validVnCoord(body.destLat, body.destLng) : null;
+  if (pickedDest) {
+    destLat = pickedDest.lat;
+    destLng = pickedDest.lng;
   }
   if (originProvince && originCity) assertOrderRegion(originProvince, originCity, "起运");
   if (destProvince && destCity) assertOrderRegion(destProvince, destCity, "目的");
@@ -1000,6 +1011,7 @@ async function orderFromNegotiation(negId: string, actorId: string) {
   });
   await prisma.capacityNegotiation.update({ where: { id: negId }, data: { status: NegotiationStatus.ACCEPTED, orderId: order.id } });
   await prisma.capacity.update({ where: { id: neg.capacityId }, data: { status: "MATCHED" } });
+  void ensureOrderCoords(order.id).catch(() => undefined);
   if (publisher?.role === "CARRIER_SUB" && publisher.parentUserId) {
     await notify(publisher.parentUserId, "运力协商已接受", `司机已接受协商，订单 ${order.orderNo} 已进入待执行`);
   }
@@ -1150,11 +1162,11 @@ export async function locateAndSuggestOrder(orderId: string) {
   const origin =
     order.originLat != null && order.originLng != null
       ? { lat: order.originLat, lng: order.originLng }
-      : await geocode([order.originAddress, order.originCity, order.originProvince].filter(Boolean).join(", "));
+      : await geocodeAddress({ address: order.originAddress, ward: order.originCity, province: order.originProvince });
   const dest =
     order.destLat != null && order.destLng != null
       ? { lat: order.destLat, lng: order.destLng }
-      : await geocode([order.destAddress, order.destCity, order.destProvince].filter(Boolean).join(", "));
+      : await geocodeAddress({ address: order.destAddress, ward: order.destCity, province: order.destProvince });
   let routeDistanceKm = order.routeDistanceKm;
   let routeDurationMin = order.routeDurationMin;
   let routeSource = order.routeSource;

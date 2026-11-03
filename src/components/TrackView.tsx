@@ -23,6 +23,16 @@ type TrackData = {
   dest: { lat: number; lng: number } | null;
   navPolyline?: Array<[number, number]> | null;
   navSource?: string | null;
+  remainingPolyline?: Array<[number, number]> | null;
+  eta?: {
+    target: "pickup" | "dest";
+    basis: "live" | "plan";
+    remainingKm: number | null;
+    remainingMin: number | null;
+    etaAt: string | null;
+    destEtaAt: string | null;
+    source: string;
+  } | null;
   historyPolyline?: Array<[number, number]> | null;
   historySource?: string | null;
   latest: Point | null;
@@ -122,6 +132,17 @@ function truckIconHtml(statusText: string, destLine: string) {
   </div>`;
 }
 
+function durationText(min: number, t: (key: string, fallback: string) => string) {
+  const h = Math.floor(min / 60);
+  const m = Math.round(min % 60);
+  return h > 0 ? t("track.hm", "{h} 小时 {m} 分钟").replace("{h}", String(h)).replace("{m}", String(m)) : t("track.m_only", "{m} 分钟").replace("{m}", String(m));
+}
+
+function etaClock(iso: string) {
+  const d = dayjs(iso);
+  return d.isSame(dayjs(), "day") ? d.format("HH:mm") : d.format("MM-DD HH:mm");
+}
+
 function kmBetween(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
   const toRad = (d: number) => (d * Math.PI) / 180;
   const dLat = toRad(b.lat - a.lat);
@@ -185,7 +206,8 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
     const destName = shortLabel(data.destLabel, t("form.section_dest", "目的地"));
     const trailKey = history?.length || points.length;
     const latestKey = data.latest ? `${data.latest.lat.toFixed(4)},${data.latest.lng.toFixed(4)}` : "";
-    const builtKey = `${data.orderNo}:${origin?.lat},${origin?.lng}:${dest?.lat},${dest?.lng}:${data.navPolyline?.length || 0}:${trailKey}:${data.historySource || ""}`;
+    const remainingKey = data.remainingPolyline?.length ? `${data.remainingPolyline[0]?.join(",")}:${data.remainingPolyline.length}` : "";
+    const builtKey = `${data.orderNo}:${origin?.lat},${origin?.lng}:${dest?.lat},${dest?.lng}:${data.navPolyline?.length || 0}:${trailKey}:${data.historySource || ""}:${remainingKey}`;
 
     (async () => {
       try {
@@ -218,7 +240,12 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
           // 计划导航线（起讫道路）— 越南业务主视野
           const nav = data.navPolyline && data.navPolyline.length >= 2 ? data.navPolyline : null;
           if (nav) {
-            L.polyline(nav, { color: "#52c41a", weight: 5, opacity: 0.75 }).addTo(map);
+            L.polyline(nav, { color: "#52c41a", weight: 5, opacity: 0.55 }).addTo(map);
+          }
+
+          const remainingLine = data.remainingPolyline && data.remainingPolyline.length >= 2 ? data.remainingPolyline : null;
+          if (remainingLine) {
+            L.polyline(remainingLine, { color: "#fa8c16", weight: 5, opacity: 0.95, dashArray: "10 8" }).addTo(map);
           }
 
           // 历史上报轨迹（仅越南境内点）
@@ -268,6 +295,7 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
           if (origin) focusPts.push([origin.lat, origin.lng]);
           if (dest) focusPts.push([dest.lat, dest.lng]);
           if (nav) focusPts.push(...nav);
+          if (remainingLine) focusPts.push(...remainingLine);
           if (trailLine) focusPts.push(...trailLine);
           if (vehicleOk) focusPts.push([vehicleOk.lat, vehicleOk.lng]);
 
@@ -281,7 +309,9 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
             setNavHint(
               data.historySource === "osrm-match"
                 ? t("track.hist_ok", "已绘制历史上报轨迹（贴路）")
-                : t("track.focus_hist", "已按历史上报轨迹绘制；货车图标为最新位置")
+                : data.historySource === "osrm-route"
+                  ? t("track.hist_route", "已按上报点沿道路绘制轨迹（部分时段定位稀疏）")
+                  : t("track.focus_hist", "已按历史上报轨迹绘制；货车图标为最新位置")
             );
           else if (nav) setNavHint(t("track.nav_ok", "已按道路导航绘制路线"));
           else if (origin && dest) setNavHint(t("track.nav_fail", "导航路线暂不可用，仅显示起讫点与车辆位置（未画直线）"));
@@ -296,7 +326,15 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
         const vehicle = rawVehicle && inVietnam(rawVehicle) ? rawVehicle : null;
         if (vehicle) {
           const statusText = localizeStatusText(vehicle.statusText, t);
-          const destLine = destName ? t("track.to_dest", "正在发往{dest}").replace("{dest}", destName) : "";
+          const heading =
+            data.eta?.target === "pickup"
+              ? t("track.to_pickup", "正在前往提货点")
+              : destName
+                ? t("track.to_dest", "正在发往{dest}").replace("{dest}", destName)
+                : "";
+          const etaLine =
+            data.eta?.basis === "live" && data.eta.etaAt ? t("track.eta_short", "预计 {time} 到达").replace("{time}", etaClock(data.eta.etaAt)) : "";
+          const destLine = [heading, etaLine].filter(Boolean).join("<br/>");
           const icon = L.divIcon({
             className: "",
             html: truckIconHtml(statusText, destLine),
@@ -363,7 +401,33 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
           </Descriptions.Item>
           <Descriptions.Item label={t("form.section_origin", "起运")}>{data?.pickupAddress || "-"}</Descriptions.Item>
           <Descriptions.Item label={t("form.section_dest", "目的地")}>{data?.deliveryAddress || "-"}</Descriptions.Item>
+          {data?.eta?.etaAt ? (
+            <Descriptions.Item label={data.eta.target === "pickup" ? t("track.eta_pickup", "预计到达提货点") : t("track.eta_dest", "预计送达")}>
+              <Typography.Text strong style={{ color: "#fa8c16" }}>
+                {etaClock(data.eta.etaAt)}
+              </Typography.Text>
+            </Descriptions.Item>
+          ) : null}
+          {data?.eta?.target === "pickup" && data.eta.destEtaAt ? (
+            <Descriptions.Item label={t("track.eta_dest", "预计送达")}>{etaClock(data.eta.destEtaAt)}</Descriptions.Item>
+          ) : null}
+          {data?.eta?.remainingKm != null && data.eta.remainingMin != null ? (
+            <Descriptions.Item label={t("track.remain", "剩余路程")}>
+              {t("track.remain_val", "约 {km} 公里 · {time}")
+                .replace("{km}", String(Math.round(data.eta.remainingKm * 10) / 10))
+                .replace("{time}", durationText(data.eta.remainingMin, t))}
+            </Descriptions.Item>
+          ) : null}
         </Descriptions>
+        {data?.eta ? (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {data.eta.basis === "plan"
+              ? t("track.eta_plan", "按计划路线估算（暂无实时定位）")
+              : data.eta.source === "straight"
+                ? t("track.eta_straight", "道路服务暂不可用，按直线估算")
+                : t("track.eta_live", "按车辆最新位置与道路路线估算")}
+          </Typography.Text>
+        ) : null}
       </Card>
       <Card title={t("track.map", "轨迹地图")} style={{ marginBottom: 12 }} size="small">
         {navHint ? (

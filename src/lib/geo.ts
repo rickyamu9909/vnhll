@@ -149,7 +149,7 @@ export function matchPair(
 
 async function nominatimFetch(pathAndQuery: string) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 3500);
+  const timer = setTimeout(() => ctrl.abort(), 6000);
   try {
     const res = await fetch(`https://nominatim.openstreetmap.org${pathAndQuery}`, {
       signal: ctrl.signal,
@@ -181,7 +181,7 @@ export async function searchPlaces(query: string, limit = 6): Promise<PlaceHit[]
     address?: Record<string, string>;
   }> | null;
   if (!data?.length) {
-    searchCache.set(key, []);
+    if (Array.isArray(data)) searchCache.set(key, []);
     return [];
   }
   const hits: PlaceHit[] = data
@@ -215,8 +215,50 @@ export async function geocode(query: string): Promise<Coord | null> {
   if (geocodeCache.has(text)) return geocodeCache.get(text) || null;
   const hits = await searchPlaces(text, 1);
   const coord = hits[0] ? { lat: hits[0].lat, lng: hits[0].lng } : null;
-  geocodeCache.set(text, coord);
+  if (coord) geocodeCache.set(text, coord);
   return coord;
+}
+
+export function validVnCoord(lat: unknown, lng: unknown): Coord | null {
+  const la = Number(lat);
+  const ln = Number(lng);
+  if (lat === null || lat === undefined || lat === "" || lng === null || lng === undefined || lng === "") return null;
+  if (!Number.isFinite(la) || !Number.isFinite(ln)) return null;
+  const c = { lat: la, lng: ln };
+  return inVietnamBBox(c) ? c : null;
+}
+
+/**
+ * 越南地址分级解析：门牌+坊+省 → 堆场/港口名 → 坊+省 → 省。
+ * Nominatim 对完整越南门牌命中率低，逐级放宽，避免整单无坐标。
+ */
+export async function geocodeAddress(parts: { address?: string | null; ward?: string | null; province?: string | null }): Promise<Coord | null> {
+  const address = (parts.address || "").trim();
+  const ward = (parts.ward || "").trim();
+  const province = (parts.province || "").trim();
+  const tries = [
+    [address, ward, province],
+    [address, province],
+  ]
+    .map((xs) => xs.filter(Boolean).join(", "))
+    .filter((q, i, arr) => q.length >= 2 && arr.indexOf(q) === i);
+  for (const q of tries) {
+    if (geocodeCache.has(q) && geocodeCache.get(q)) return geocodeCache.get(q)!;
+    const hits = await searchPlaces(q, 1);
+    if (hits[0]) {
+      const c = { lat: hits[0].lat, lng: hits[0].lng };
+      geocodeCache.set(q, c);
+      return c;
+    }
+  }
+  const known = placeFromText([address, ward, province].join(" "));
+  if (known?.lat != null && known.lng != null) return { lat: known.lat, lng: known.lng };
+  for (const q of [[ward, province].filter(Boolean).join(", "), province]) {
+    if (q.length < 2) continue;
+    const c = await geocode(q);
+    if (c) return c;
+  }
+  return null;
 }
 
 /** 清洗 GPS 噪点：去掉重复点与异常大跳 */
@@ -248,73 +290,95 @@ function sampleTrail(points: Coord[], maxN: number): Coord[] {
  * 历史上报点 → 贴路折线（快递轨迹效果）。
  * 优先 OSRM match；失败则返回清洗后的原始折线。
  */
-export async function historyTrailPolyline(points: Coord[]): Promise<{
-  line: Array<[number, number]>;
-  source: "osrm-match" | "raw";
-} | null> {
-  const cleaned = cleanTrailPoints(points);
-  if (cleaned.length < 2) {
-    if (cleaned.length === 1) return { line: [[cleaned[0].lat, cleaned[0].lng]], source: "raw" };
-    return null;
-  }
-  const sampled = sampleTrail(cleaned, 90);
-  const rawLine = cleaned.map((p) => [p.lat, p.lng] as [number, number]);
+type TrailResult = { line: Array<[number, number]>; source: "osrm-match" | "osrm-route" | "raw" };
+const trailCache = new Map<string, { at: number; data: TrailResult }>();
+const TRAIL_CACHE_TTL_MS = 10 * 60 * 1000;
+
+async function osrmJson<T>(url: string, ms: number): Promise<T | null> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 10000);
+  const timer = setTimeout(() => ctrl.abort(), ms);
   try {
-    const coords = sampled.map((p) => `${p.lng},${p.lat}`).join(";");
-    const url = `https://router.project-osrm.org/match/v1/driving/${coords}?geometries=geojson&overview=full&gaps=ignore&tidy=true`;
     const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: "application/json" } });
-    if (!res.ok) return { line: rawLine, source: "raw" };
-    const data = (await res.json()) as {
-      matchings?: Array<{ geometry?: { coordinates?: Array<[number, number]> } }>;
-    };
-    const parts = data.matchings || [];
-    const merged: Array<[number, number]> = [];
-    for (const m of parts) {
-      const raw = m.geometry?.coordinates;
-      if (!raw?.length) continue;
-      for (const [lng, lat] of raw) merged.push([lat, lng]);
-    }
-    if (merged.length >= 2) return { line: merged, source: "osrm-match" };
-    return { line: rawLine, source: "raw" };
+    if (!res.ok) return null;
+    return (await res.json()) as T;
   } catch {
-    return { line: rawLine, source: "raw" };
+    return null;
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** 服务端向 OSRM 拉完整道路折线（供轨迹地图画真导航线） */
+/**
+ * 历史上报点 → 贴路折线。
+ * 手机 GPS 误差常 20~100m、切后台会断点，OSRM match 默认 5m 精度几乎必败；
+ * 放宽 radiuses，失败再按途经点走道路路由，最后才退回原始折线。
+ */
+export async function historyTrailPolyline(points: Coord[]): Promise<TrailResult | null> {
+  const cleaned = cleanTrailPoints(points);
+  if (cleaned.length < 2) {
+    if (cleaned.length === 1) return { line: [[cleaned[0].lat, cleaned[0].lng]], source: "raw" };
+    return null;
+  }
+  const first = cleaned[0];
+  const last = cleaned[cleaned.length - 1];
+  const key = `${cleaned.length}:${first.lat.toFixed(5)},${first.lng.toFixed(5)}:${last.lat.toFixed(5)},${last.lng.toFixed(5)}`;
+  const hit = trailCache.get(key);
+  if (hit && Date.now() - hit.at < TRAIL_CACHE_TTL_MS) return hit.data;
+
+  const rawLine = cleaned.map((p) => [p.lat, p.lng] as [number, number]);
+  const remember = (data: TrailResult) => {
+    if (data.source !== "raw") {
+      trailCache.set(key, { at: Date.now(), data });
+      if (trailCache.size > 300) {
+        const oldest = [...trailCache.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 60);
+        for (const [k] of oldest) trailCache.delete(k);
+      }
+    }
+    return data;
+  };
+
+  const sampled = sampleTrail(cleaned, 90);
+  const coords = sampled.map((p) => `${p.lng},${p.lat}`).join(";");
+  const radiuses = sampled.map(() => "60").join(";");
+  const matched = await osrmJson<{ matchings?: Array<{ geometry?: { coordinates?: Array<[number, number]> } }> }>(
+    `https://router.project-osrm.org/match/v1/driving/${coords}?geometries=geojson&overview=full&gaps=ignore&tidy=true&radiuses=${radiuses}`,
+    10000
+  );
+  const merged: Array<[number, number]> = [];
+  for (const m of matched?.matchings || []) {
+    for (const [lng, lat] of m.geometry?.coordinates || []) merged.push([lat, lng]);
+  }
+  if (merged.length >= 2) return remember({ line: merged, source: "osrm-match" });
+
+  const via = sampleTrail(cleaned, 25);
+  const routed = await osrmJson<{ routes?: Array<{ geometry?: { coordinates?: Array<[number, number]> } }> }>(
+    `https://router.project-osrm.org/route/v1/driving/${via.map((p) => `${p.lng},${p.lat}`).join(";")}?overview=full&geometries=geojson`,
+    10000
+  );
+  const routeLine = (routed?.routes?.[0]?.geometry?.coordinates || []).map(([lng, lat]) => [lat, lng] as [number, number]);
+  if (routeLine.length >= 2) return remember({ line: routeLine, source: "osrm-route" });
+
+  return { line: rawLine, source: "raw" };
+}
+
+/** 服务端向 OSRM 拉完整道路折线（供轨迹地图画真导航线）；失败不缓存，下次轮询重试 */
 export async function routePolyline(origin: Coord, dest: Coord): Promise<Array<[number, number]> | null> {
   const key = `${origin.lat.toFixed(5)},${origin.lng.toFixed(5)}>${dest.lat.toFixed(5)},${dest.lng.toFixed(5)}`;
-  if (polylineCache.has(key)) return polylineCache.get(key) || null;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000);
-  try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${origin.lng},${origin.lat};${dest.lng},${dest.lat}?overview=full&geometries=geojson`;
-    const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: "application/json" } });
-    if (!res.ok) {
-      polylineCache.set(key, null);
-      return null;
-    }
-    const data = (await res.json()) as {
-      routes?: Array<{ geometry?: { coordinates?: Array<[number, number]> } }>;
-    };
-    const raw = data.routes?.[0]?.geometry?.coordinates;
-    if (!raw?.length) {
-      polylineCache.set(key, null);
-      return null;
-    }
-    const line = raw.map(([lng, lat]) => [lat, lng] as [number, number]);
-    polylineCache.set(key, line);
-    return line;
-  } catch {
-    polylineCache.set(key, null);
-    return null;
-  } finally {
-    clearTimeout(timer);
+  const cached = polylineCache.get(key);
+  if (cached) return cached;
+  const data = await osrmJson<{ routes?: Array<{ geometry?: { coordinates?: Array<[number, number]> } }> }>(
+    `https://router.project-osrm.org/route/v1/driving/${origin.lng},${origin.lat};${dest.lng},${dest.lat}?overview=full&geometries=geojson`,
+    12000
+  );
+  const raw = data?.routes?.[0]?.geometry?.coordinates;
+  if (!raw?.length) return null;
+  const line = raw.map(([lng, lat]) => [lat, lng] as [number, number]);
+  polylineCache.set(key, line);
+  if (polylineCache.size > 300) {
+    const firstKey = polylineCache.keys().next().value;
+    if (firstKey) polylineCache.delete(firstKey);
   }
+  return line;
 }
 
 export async function routeEstimate(origin: Coord, dest: Coord): Promise<RouteEstimate> {
@@ -328,20 +392,14 @@ export async function routeEstimate(origin: Coord, dest: Coord): Promise<RouteEs
     source: "straight",
   };
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 4000);
+  const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
     const url = `https://router.project-osrm.org/route/v1/driving/${origin.lng},${origin.lat};${dest.lng},${dest.lat}?overview=false`;
     const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: "application/json" } });
-    if (!res.ok) {
-      routeCache.set(key, fallback);
-      return fallback;
-    }
+    if (!res.ok) return fallback;
     const data = (await res.json()) as { routes?: Array<{ distance?: number; duration?: number }> };
     const route = data.routes?.[0];
-    if (!route?.distance) {
-      routeCache.set(key, fallback);
-      return fallback;
-    }
+    if (!route?.distance) return fallback;
     // OSRM 默认偏小客车；越南货车/拥堵按 1.35 倍修正
     const rawMin = Math.max(1, Math.round((route.duration || 0) / 60));
     const estimate: RouteEstimate = {
@@ -352,7 +410,6 @@ export async function routeEstimate(origin: Coord, dest: Coord): Promise<RouteEs
     routeCache.set(key, estimate);
     return estimate;
   } catch {
-    routeCache.set(key, fallback);
     return fallback;
   } finally {
     clearTimeout(timer);
