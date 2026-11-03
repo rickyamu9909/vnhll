@@ -73,7 +73,7 @@ export async function navRouteCached(origin: Coord, dest: Coord): Promise<NavRou
 
   const fallback: NavRouteResult = {
     distanceKm: Math.round(straight * 10) / 10,
-    durationMin: Math.max(1, Math.round((straight / 28) * 60)),
+    durationMin: truckDurationMin(straight * 1.3),
     source: "straight",
     coordinates: [
       [origin.lat, origin.lng],
@@ -102,7 +102,7 @@ export async function navRouteCached(origin: Coord, dest: Coord): Promise<NavRou
     }
     const result: NavRouteResult = {
       distanceKm: Math.round((route.distance / 1000) * 10) / 10,
-      durationMin: Math.max(1, Math.round(((route.duration || 0) / 60) * 1.35)),
+      durationMin: truckDurationMin(route.distance / 1000, (route.duration || 0) / 60),
       source: "osrm",
       coordinates: raw.map(([lng, lat]) => [lat, lng] as [number, number]),
       cached: false,
@@ -119,6 +119,31 @@ export async function navRouteCached(origin: Coord, dest: Coord): Promise<NavRou
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * 越南集装箱卡车门到门耗时（分钟）。OSRM 按小汽车计时，对拖车严重偏乐观。
+ * 分段平均车速：前 20km 市区/港区 20km/h，20–60km 28km/h，60–150km 35km/h，其后 42km/h；
+ * 连续驾驶每 4 小时加 30 分钟休息；不低于 OSRM 小车耗时的 1.6 倍。
+ */
+export function truckDurationMin(distanceKm: number, carMin?: number | null) {
+  const bands: Array<[number, number]> = [
+    [20, 20],
+    [40, 28],
+    [90, 35],
+    [Infinity, 42],
+  ];
+  let left = Math.max(0, distanceKm);
+  let min = 0;
+  for (const [len, kmh] of bands) {
+    const seg = Math.min(left, len);
+    min += (seg / kmh) * 60;
+    left -= seg;
+    if (left <= 0) break;
+  }
+  min += Math.floor(min / 240) * 30;
+  if (carMin) min = Math.max(min, carMin * 1.6);
+  return Math.max(1, Math.round(min));
 }
 
 export function haversineKm(a: Coord, b: Coord) {
@@ -388,7 +413,7 @@ export async function routeEstimate(origin: Coord, dest: Coord): Promise<RouteEs
   // 越南城际/市区拖车平均更慢，直线降级按约 28km/h，不用中国高速假设
   const fallback: RouteEstimate = {
     distanceKm: Math.round(straightKm * 100) / 100,
-    durationMin: Math.max(1, Math.round((straightKm / 28) * 60)),
+    durationMin: truckDurationMin(straightKm * 1.3),
     source: "straight",
   };
   const ctrl = new AbortController();
@@ -400,11 +425,9 @@ export async function routeEstimate(origin: Coord, dest: Coord): Promise<RouteEs
     const data = (await res.json()) as { routes?: Array<{ distance?: number; duration?: number }> };
     const route = data.routes?.[0];
     if (!route?.distance) return fallback;
-    // OSRM 默认偏小客车；越南货车/拥堵按 1.35 倍修正
-    const rawMin = Math.max(1, Math.round((route.duration || 0) / 60));
     const estimate: RouteEstimate = {
       distanceKm: Math.round((route.distance / 1000) * 100) / 100,
-      durationMin: Math.max(1, Math.round(rawMin * 1.35)),
+      durationMin: truckDurationMin(route.distance / 1000, (route.duration || 0) / 60),
       source: "osrm",
     };
     routeCache.set(key, estimate);

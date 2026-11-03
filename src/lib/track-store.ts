@@ -1,6 +1,6 @@
 import { OrderStatus } from "@prisma/client";
 import { prisma } from "./prisma";
-import { historyTrailPolyline, navRouteCached, routePolyline, validVnCoord } from "./geo";
+import { haversineKm, historyTrailPolyline, navRouteCached, routePolyline, truckDurationMin, validVnCoord } from "./geo";
 import { ensureOrderCoords } from "./order-geo";
 import { TRACK_START_STAGES, cleanRecordedAt, cleanSpeed, cleanStatusText, shareOnForStatus, trackFreshness, validCoord } from "./track";
 
@@ -43,6 +43,37 @@ export async function activeTrackOrders(userId: string) {
   });
 }
 
+/** 与上一点相比折算车速超过 140km/h（且跳距 >2km）视为另一台设备或定位漂移 */
+async function impossibleJump(orderId: string, coord: { lat: number; lng: number }, recordedAt: Date) {
+  const prev = await prisma.orderTrackPoint.findFirst({
+    where: { orderId, recordedAt: { lte: recordedAt } },
+    orderBy: { recordedAt: "desc" },
+    select: { lat: true, lng: true, recordedAt: true },
+  });
+  if (!prev) return false;
+  const km = haversineKm(prev, coord);
+  if (km <= 2) return false;
+  const gapMs = recordedAt.getTime() - prev.recordedAt.getTime();
+  // 间隔过长时放行，避免一个错点把之后的真实点全部挡住
+  if (gapMs > 10 * 60000) return false;
+  const hours = Math.max(gapMs / 3600000, 1 / 3600);
+  return km / hours > 140;
+}
+
+function dropImpossibleJumps<T extends { lat: number; lng: number; recordedAt: Date }>(points: T[]): T[] {
+  const out: T[] = [];
+  for (const p of points) {
+    const prev = out[out.length - 1];
+    if (prev) {
+      const km = haversineKm(prev, p);
+      const gapMs = p.recordedAt.getTime() - prev.recordedAt.getTime();
+      if (km > 2 && gapMs <= 10 * 60000 && km / Math.max(gapMs / 3600000, 1 / 3600) > 140) continue;
+    }
+    out.push(p);
+  }
+  return out;
+}
+
 export async function saveTrackReports(
   userId: string,
   reports: Array<{ orderId?: unknown; lat?: unknown; lng?: unknown; speedKmh?: unknown; statusText?: unknown; recordedAt?: unknown }>
@@ -75,6 +106,10 @@ export async function saveTrackReports(
       select: { id: true },
     });
     if (duplicate) continue;
+    if (await impossibleJump(orderId, coord, recordedAt)) {
+      rejected.push(orderId);
+      continue;
+    }
     await prisma.orderTrackPoint.create({
       data: {
         orderId,
@@ -122,6 +157,10 @@ export async function saveCrewTrackReports(
       select: { id: true },
     });
     if (duplicate) continue;
+    if (await impossibleJump(orderId, coord, recordedAt)) {
+      rejected.push(orderId);
+      continue;
+    }
     await prisma.orderTrackPoint.create({
       data: {
         orderId,
@@ -199,7 +238,8 @@ export async function readOrderTrack(orderId: string) {
     select: { lat: true, lng: true, speedKmh: true, statusText: true, recordedAt: true },
   });
   points.reverse();
-  const latest = points[points.length - 1] || null;
+  const plausible = dropImpossibleJumps(points);
+  const latest = plausible[plausible.length - 1] || null;
   const shareOn = !!order.trackShareOn && shareOnForStatus(order.status);
   const origin = order.originLat != null && order.originLng != null ? { lat: order.originLat, lng: order.originLng } : null;
   const dest = order.destLat != null && order.destLng != null ? { lat: order.destLat, lng: order.destLng } : null;
@@ -210,7 +250,7 @@ export async function readOrderTrack(orderId: string) {
 
   const [navPolyline, trail, remaining] = await Promise.all([
     origin && dest ? routePolyline(origin, dest) : Promise.resolve(null),
-    historyTrailPolyline(points.map((p) => ({ lat: p.lat, lng: p.lng }))),
+    historyTrailPolyline(plausible.map((p) => ({ lat: p.lat, lng: p.lng }))),
     !ended && vehicle && target ? navRouteCached(vehicle, target) : Promise.resolve(null),
   ]);
   const remainingRoute = remaining && !("error" in remaining) ? remaining : null;
@@ -219,7 +259,7 @@ export async function readOrderTrack(orderId: string) {
   if (!ended && remainingRoute && latest) {
     const base = Math.max(Date.now(), latest.recordedAt.getTime());
     const etaMs = base + remainingRoute.durationMin * 60000;
-    const legMin = beforePickup ? order.routeDurationMin : null;
+    const legMin = beforePickup && order.routeDistanceKm ? truckDurationMin(order.routeDistanceKm) : null;
     eta = {
       target: beforePickup ? "pickup" : "dest",
       basis: "live",
@@ -229,15 +269,16 @@ export async function readOrderTrack(orderId: string) {
       destEtaAt: beforePickup ? (legMin ? new Date(etaMs + legMin * 60000).toISOString() : null) : new Date(etaMs).toISOString(),
       source: remainingRoute.source === "straight" ? "straight" : "osrm",
     };
-  } else if (!ended && order.routeDurationMin) {
+  } else if (!ended && order.routeDistanceKm) {
     const start = beforePickup ? Math.max(Date.now(), order.pickupAt.getTime()) : Date.now();
+    const planMin = truckDurationMin(order.routeDistanceKm);
     eta = {
       target: "dest",
       basis: "plan",
       remainingKm: order.routeDistanceKm,
-      remainingMin: order.routeDurationMin,
-      etaAt: new Date(start + order.routeDurationMin * 60000).toISOString(),
-      destEtaAt: new Date(start + order.routeDurationMin * 60000).toISOString(),
+      remainingMin: planMin,
+      etaAt: new Date(start + planMin * 60000).toISOString(),
+      destEtaAt: new Date(start + planMin * 60000).toISOString(),
       source: "plan",
     };
   }
@@ -265,6 +306,6 @@ export async function readOrderTrack(orderId: string) {
     latest: latest
       ? { ...latest, recordedAt: latest.recordedAt.toISOString(), speedKmh: latest.speedKmh }
       : null,
-    points: points.map((point) => ({ ...point, recordedAt: point.recordedAt.toISOString() })),
+    points: plausible.map((point) => ({ ...point, recordedAt: point.recordedAt.toISOString() })),
   };
 }

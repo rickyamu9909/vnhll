@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Select, Space, Typography } from "antd";
 import { useI18n } from "@/components/I18nProvider";
 import { apiFetch } from "@/lib/client";
+import { MAX_REPORT_ACCURACY_M, isMobileDevice } from "@/lib/device";
 
 type ActiveOrder = { id: string; orderNo: string; status: string };
 type Queued = { orderId: string; lat: number; lng: number; speedKmh: number | null; statusText: string; recordedAt: string };
@@ -12,7 +13,7 @@ const STATUS_KEYS = ["track.going", "track.picked", "track.moving", "track.unloa
 
 export function CrewTrackReporter({ token }: { token: string }) {
   const { t } = useI18n();
-  const [phase, setPhase] = useState<"empty" | "need" | "on" | "denied" | "paused">("empty");
+  const [phase, setPhase] = useState<"empty" | "need" | "on" | "denied" | "paused" | "desktop">("empty");
   const [orders, setOrders] = useState<ActiveOrder[]>([]);
   const [statusKey, setStatusKey] = useState<(typeof STATUS_KEYS)[number]>("track.moving");
   const statusRef = useRef(statusKey);
@@ -61,6 +62,11 @@ export function CrewTrackReporter({ token }: { token: string }) {
         schedule(60000);
         return;
       }
+      if (!isMobileDevice()) {
+        setPhase("desktop");
+        schedule(60000);
+        return;
+      }
       if (!navigator.geolocation) {
         setPhase("denied");
         schedule(120000);
@@ -69,6 +75,11 @@ export function CrewTrackReporter({ token }: { token: string }) {
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
           if (stopped) return;
+          if (pos.coords.accuracy > MAX_REPORT_ACCURACY_M) {
+            setPhase("need");
+            schedule(30000);
+            return;
+          }
           const speed =
             Number.isFinite(pos.coords.speed) && pos.coords.speed != null && pos.coords.speed >= 0 ? Math.round(pos.coords.speed * 3.6) : null;
           const recordedAt = new Date(pos.timestamp || Date.now()).toISOString();
@@ -93,7 +104,7 @@ export function CrewTrackReporter({ token }: { token: string }) {
           setPhase(error.code === 1 ? "denied" : "need");
           schedule(45000);
         },
-        { enableHighAccuracy: false, timeout: 8000, maximumAge: 20000 }
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 20000 }
       );
     };
 
@@ -117,6 +128,17 @@ export function CrewTrackReporter({ token }: { token: string }) {
   }, [t, token]);
 
   if (phase === "empty" || (orders.length === 0 && phase !== "paused")) return null;
+
+  if (phase === "desktop") {
+    return (
+      <Alert
+        style={{ marginBottom: 12 }}
+        type="info"
+        showIcon
+        message={t("track.desktop_off", "电脑端不上报定位，轨迹只以司机手机为准。请把跟踪链接发给司机，在手机上打开。")}
+      />
+    );
+  }
 
   return (
     <Alert

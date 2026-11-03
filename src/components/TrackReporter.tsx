@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Select, Space, Typography } from "antd";
 import { useI18n } from "@/components/I18nProvider";
 import { apiFetch } from "@/lib/client";
+import { MAX_REPORT_ACCURACY_M, isMobileDevice } from "@/lib/device";
 
 type ActiveOrder = { id: string; orderNo: string; status: string };
 type Queued = { orderId: string; lat: number; lng: number; speedKmh: number | null; statusText: string; recordedAt: string };
@@ -39,7 +40,7 @@ function writeQueue(rows: Queued[]) {
 
 export function TrackReporter() {
   const { t } = useI18n();
-  const [phase, setPhase] = useState<"boot" | "empty" | "need" | "on" | "denied">("empty");
+  const [phase, setPhase] = useState<"boot" | "empty" | "need" | "on" | "denied" | "desktop">("empty");
   const [orders, setOrders] = useState<ActiveOrder[]>([]);
   const [statusKey, setStatusKey] = useState<(typeof STATUS_KEYS)[number]>("track.moving");
   const statusRef = useRef(statusKey);
@@ -57,7 +58,9 @@ export function TrackReporter() {
       const active = res.ok ? res.data || [] : [];
       activeRef.current = active;
       setOrders(active);
-      setPhase(active.length ? "on" : "empty");
+      if (!active.length) setPhase("empty");
+      else if (!shell && !isMobileDevice()) setPhase("desktop");
+      else setPhase((p) => (p === "denied" || p === "need" ? p : "on"));
       if (shell && active.length) {
         shell.start?.();
         shell.setStatus?.(t(statusRef.current, "运输中"));
@@ -79,7 +82,7 @@ export function TrackReporter() {
   }, [statusKey, t]);
 
   useEffect(() => {
-    if (nativeShell()) return;
+    if (nativeShell() || !isMobileDevice()) return;
     let stopped = false;
     let timer = 0;
 
@@ -103,10 +106,15 @@ export function TrackReporter() {
         schedule(120000);
         return;
       }
-      // 低精度 + 允许缓存，避免每次等 GPS 把整页拖慢
+      // 需 GPS 级精度：基站/Wi-Fi 定位误差大，会被精度过滤丢弃
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
           if (stopped) return;
+          if (pos.coords.accuracy > MAX_REPORT_ACCURACY_M) {
+            setPhase("need");
+            schedule(30000);
+            return;
+          }
           const speed =
             Number.isFinite(pos.coords.speed) && pos.coords.speed != null && pos.coords.speed >= 0 ? Math.round(pos.coords.speed * 3.6) : null;
           const recordedAt = new Date(pos.timestamp || Date.now()).toISOString();
@@ -131,7 +139,7 @@ export function TrackReporter() {
           setPhase(error.code === 1 ? "denied" : "need");
           schedule(45000);
         },
-        { enableHighAccuracy: false, timeout: 8000, maximumAge: 20000 }
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 20000 }
       );
     };
 
@@ -143,6 +151,17 @@ export function TrackReporter() {
   }, [t]);
 
   if (phase === "empty" || orders.length === 0) return null;
+
+  if (phase === "desktop") {
+    return (
+      <Alert
+        style={{ marginBottom: 12 }}
+        type="info"
+        showIcon
+        message={t("track.desktop_off", "电脑端不上报定位，轨迹只以司机手机为准。请把跟踪链接发给司机，在手机上打开。")}
+      />
+    );
+  }
 
   return (
     <Alert
