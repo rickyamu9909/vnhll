@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Button, Card, DatePicker, Form, Input, Select, Space, Table, Tabs, Tag, Typography, message } from "antd";
+import { Button, Card, DatePicker, Form, Input, Modal, Select, Space, Table, Tabs, Tag, Typography, message } from "antd";
 import dayjs from "dayjs";
 import { ActionButton } from "@/components/ActionButton";
 import { AdminShell } from "@/components/AdminShell";
 import { useI18n } from "@/components/I18nProvider";
 import { apiFetch, pathLabel, statusLabel } from "@/lib/client";
+import { canHardCancelStatus, canReleaseBeforePickup } from "@/lib/market-client";
 import { CUSTOMER_NODE_TABS, orderInTab } from "@/lib/order-view";
 import { formatVnd } from "@/lib/money";
 
@@ -14,6 +15,7 @@ type OrderRow = {
   id: string;
   orderNo: string;
   status: string;
+  driverStage?: string | null;
   matchPath?: string | null;
   cargoName: string;
   cargoType?: string | null;
@@ -95,6 +97,48 @@ export default function AdminOrdersPage() {
   }, []);
 
   const shown = useMemo(() => rows.filter((row) => orderInTab(row, tab)), [rows, tab]);
+
+  const cancelOrder = (row: OrderRow) => {
+    let reason = "";
+    const release = canReleaseBeforePickup(row);
+    if (!release && !canHardCancelStatus(row.status)) {
+      message.warning(t("admin.cancel_blocked", "当前状态不可取消（已点前往提货后需先撤销节点）"));
+      return;
+    }
+    Modal.confirm({
+      title: release ? t("admin.release_title", "退回匹配大厅？") : t("order.cancel_title", "确认取消该订单？"),
+      content: (
+        <div>
+          <Typography.Paragraph type="secondary">
+            {release
+              ? t("admin.release_body", "尚未点「前往提货」时可操作。清除当前承运方，订单重新进入匹配；客户无需建新单。")
+              : t("admin.cancel_body", "匹配早期订单将标记为已取消（终态）。")}
+          </Typography.Paragraph>
+          <Input.TextArea
+            rows={3}
+            placeholder={t("driver.release_reason_ph", "取消原因（客户可见，选填）")}
+            onChange={(e) => {
+              reason = e.target.value;
+            }}
+          />
+        </div>
+      ),
+      okText: release ? t("admin.release_ok", "确认退回") : t("order.cancel_ok", "确认取消"),
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        const res = await apiFetch(`/api/admin/orders/${row.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ action: release ? "release" : "cancel", reason: reason.trim() || undefined }),
+        });
+        if (!res.ok) {
+          message.error(res.message || t("common.op_fail", "操作失败"));
+          return Promise.reject();
+        }
+        message.success(release ? t("order.cancel_release_ok", "已退回匹配大厅") : t("order.cancelled", "订单已取消"));
+        void load();
+      },
+    });
+  };
 
   return (
     <AdminShell>
@@ -195,7 +239,7 @@ export default function AdminOrdersPage() {
             { title: t("form.eta", "预计送达"), dataIndex: "etaAt", width: 130, render: (v) => (v ? dayjs(v).format("MM-DD HH:mm") : "-") },
             {
               title: t("order.op", "操作"),
-              width: 300,
+              width: 360,
               fixed: "right",
               render: (_, r) => (
                 <Space size={6} wrap>
@@ -211,6 +255,11 @@ export default function AdminOrdersPage() {
                   <ActionButton href={`/admin/orders/${r.id}/logs`} tone="default">
                     {t("order.logs", "日志")}
                   </ActionButton>
+                  {canHardCancelStatus(r.status) || canReleaseBeforePickup(r) ? (
+                    <ActionButton tone="danger" onClick={() => cancelOrder(r)}>
+                      {canReleaseBeforePickup(r) ? t("admin.release", "退回匹配") : t("action.cancel", "取消")}
+                    </ActionButton>
+                  ) : null}
                 </Space>
               ),
             },

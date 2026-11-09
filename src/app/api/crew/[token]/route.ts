@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { jsonFail, jsonOk } from "@/lib/api";
 import { findOrderByCrewToken, serializeCrewOrder } from "@/lib/crew";
-import { cancelDriverStage, setDriverStage } from "@/lib/market";
+import { cancelDriverStage, releaseAcceptedOrder, setDriverStage } from "@/lib/market";
 
 type Ctx = { params: { token: string } };
 
@@ -35,6 +35,20 @@ export async function POST(req: NextRequest, { params }: Ctx) {
         status: updated.status,
         driverStage: updated.driverStage,
         trackShareOn: updated.trackShareOn,
+      });
+    }
+    if (action === "release") {
+      const actorId = order.assignedToUserId || order.acceptedByUserId || "crew";
+      const updated = await releaseAcceptedOrder(order.id, actorId, {
+        asCrew: true,
+        reason: body.reason ? String(body.reason) : undefined,
+      });
+      return jsonOk({
+        id: updated.id,
+        status: updated.status,
+        driverStage: updated.driverStage,
+        trackShareOn: updated.trackShareOn,
+        released: true,
       });
     }
     return jsonFail("未知操作");

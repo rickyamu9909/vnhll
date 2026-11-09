@@ -57,6 +57,18 @@ a {
   background: #e8eef6;
 }
 
+/* 订单详情 2 列紧凑排版（宽屏约 4 宫格） */
+.order-info-grid.ant-descriptions-bordered .ant-descriptions-item-label,
+.order-info-grid.ant-descriptions-bordered .ant-descriptions-item-content {
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.order-info-grid .ant-descriptions-item-label {
+  width: 28%;
+  max-width: 120px;
+  white-space: nowrap;
+}
+
 @media (max-width: 991px) {
   .admin-sider,
   .ant-layout-sider-zero-width-trigger {

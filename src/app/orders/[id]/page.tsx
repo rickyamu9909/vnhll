@@ -11,7 +11,7 @@ import { OrderProofPhotos } from "@/components/OrderProofPhotos";
 import { PostPublishGuide } from "@/components/PostPublishGuide";
 import { useI18n } from "@/components/I18nProvider";
 import { apiFetch, statusLabel } from "@/lib/client";
-import { CargoShipmentFields } from "@/components/CargoShipmentFields";
+import { OrderInfoGrid } from "@/components/OrderInfoGrid";
 import { canCustomerCancel } from "@/lib/market-client";
 import { formatVnd } from "@/lib/money";
 
@@ -256,7 +256,7 @@ function OrderDetailInner() {
           </Space>
         }
       >
-        <Descriptions column={1} bordered size="small">
+        <Descriptions column={{ xs: 1, sm: 2 }} bordered size="small" className="order-info-grid" style={{ marginBottom: 12 }}>
           <Descriptions.Item label={t("order.status", "状态")}>
             <Tag>{statusLabel(order.status, t)}</Tag>
           </Descriptions.Item>
@@ -272,29 +272,22 @@ function OrderDetailInner() {
           <Descriptions.Item label={t("order.customer_bid", "您的出价")}>
             {order.targetPriceVnd || order.customerBidVnd ? `${formatVnd(order.targetPriceVnd || order.customerBidVnd)} VND` : t("order.no_bid", "未出价（询价）")}
           </Descriptions.Item>
-          {order.dealPriceVnd ? (
-            <Descriptions.Item label={t("order.deal", "成交价")}>{formatVnd(order.dealPriceVnd)} VND</Descriptions.Item>
+          <Descriptions.Item label={t("order.deal", "成交价")}>
+            {order.dealPriceVnd ? `${formatVnd(order.dealPriceVnd)} VND` : "-"}
+          </Descriptions.Item>
+          {order.driverName ? (
+            <Descriptions.Item label={t("order.driver_name", "司机姓名")}>{order.driverName}</Descriptions.Item>
           ) : null}
           {order.driverName ? (
-            <>
-              <Descriptions.Item label={t("order.driver_name", "司机姓名")}>{order.driverName}</Descriptions.Item>
-              <Descriptions.Item label={t("order.plate", "车牌号")}>{order.plateNumber || "-"}</Descriptions.Item>
-            </>
+            <Descriptions.Item label={t("order.plate", "车牌号")}>{order.plateNumber || "-"}</Descriptions.Item>
           ) : null}
-          <Descriptions.Item label={t("order.pickup_address", "发货地址")}>
-            {order.pickupAddress} / {order.pickupContact} / {order.pickupPhone}
-          </Descriptions.Item>
-          <Descriptions.Item label={t("order.pickup_note", "接货备注")}>{order.pickupNote || "-"}</Descriptions.Item>
-          <Descriptions.Item label={t("order.delivery_address", "收货地址")}>
-            {order.deliveryAddress} / {order.deliveryContact} / {order.deliveryPhone}
-          </Descriptions.Item>
           {order.rejectReason ? (
-            <Descriptions.Item label={t("order.reject_reason", "拒绝原因")}>
+            <Descriptions.Item label={t("order.reject_reason", "拒绝原因")} span={2}>
               <Typography.Text type="danger">{order.rejectReason}</Typography.Text>
             </Descriptions.Item>
           ) : null}
         </Descriptions>
-        <CargoShipmentFields order={order} embedded />
+        <OrderInfoGrid order={order} showStatus={false} />
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
         {order.carrierBids && order.carrierBids.length > 0 ? (
           <Table

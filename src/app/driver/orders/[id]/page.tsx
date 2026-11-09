@@ -11,7 +11,7 @@ import { apiFetch, pathLabel, statusLabel } from "@/lib/client";
 import { useI18n } from "@/components/I18nProvider";
 import { formatVnd } from "@/lib/money";
 import { DriverNavMaps } from "@/components/DriverNavMaps";
-import { CargoShipmentFields } from "@/components/CargoShipmentFields";
+import { OrderInfoGrid } from "@/components/OrderInfoGrid";
 import { canReleaseBeforePickup } from "@/lib/market-client";
 import { DRIVER_ISSUE, DRIVER_STAGES, stageLabel } from "@/lib/stages";
 import { parseProofPhotos } from "@/lib/proof-photos";
@@ -249,8 +249,8 @@ export default function DriverOrderDetail() {
         />
       ) : null}
       {order.myBidPriceVnd ? <Alert type="success" showIcon style={{ marginBottom: 12 }} message={t("driver.bid_banner", "本单已进入「我的订单 · 已报价」，不会再出现在货源大厅。")} /> : null}
-      <Card>
-        <Descriptions column={1} bordered size="small">
+      <Card size="small" styles={{ body: { padding: 12 } }}>
+        <Descriptions column={{ xs: 1, sm: 2 }} bordered size="small" className="order-info-grid" style={{ marginBottom: 12 }}>
           <Descriptions.Item label={t("order.status", "状态")}>
             {order.myBidPriceVnd && order.status === "OPEN" ? t("order.quoted", "已报价") : statusLabel(order.status, t)}
             {order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : ""}
@@ -265,14 +265,8 @@ export default function DriverOrderDetail() {
           <Descriptions.Item label={t("order.deal", "成交价")}>{order.dealPriceVnd ? formatVnd(order.dealPriceVnd) : "-"}</Descriptions.Item>
           <Descriptions.Item label={t("order.fee", "佣金")}>{order.platformFeeVnd ? formatVnd(order.platformFeeVnd) : "-"}</Descriptions.Item>
           <Descriptions.Item label={t("order.income", "到手价")}>{order.driverIncomeVnd ? formatVnd(order.driverIncomeVnd) : "-"}</Descriptions.Item>
-          <Descriptions.Item label={t("form.section_origin", "起运")}>
-            {order.pickupAddress} / {order.pickupContact} / {order.pickupPhone}
-          </Descriptions.Item>
-          <Descriptions.Item label={t("form.section_dest", "目的")}>
-            {order.deliveryAddress} / {order.deliveryContact} / {order.deliveryPhone}
-          </Descriptions.Item>
         </Descriptions>
-        <CargoShipmentFields order={order} embedded />
+        <OrderInfoGrid order={order} showStatus={false} />
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
         {order.myBidPriceVnd ? (
           <Alert

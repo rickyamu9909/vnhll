@@ -23,7 +23,7 @@ import { BackButton } from "@/components/BackButton";
 import { OrderProofPhotos } from "@/components/OrderProofPhotos";
 import { useI18n } from "@/components/I18nProvider";
 import { apiFetch, statusLabel, vehicleLabel } from "@/lib/client";
-import { CargoShipmentFields } from "@/components/CargoShipmentFields";
+import { OrderInfoGrid } from "@/components/OrderInfoGrid";
 import { canHardCancelStatus, canReleaseBeforePickup } from "@/lib/market-client";
 import { formatVnd } from "@/lib/money";
 
@@ -248,8 +248,8 @@ export default function AdminOrderDetailPage() {
         </Space>
       </div>
 
-      <Card title="订单信息" style={{ marginBottom: 16 }}>
-        <Descriptions column={2} bordered size="small">
+      <Card title="订单信息" size="small" style={{ marginBottom: 16 }} styles={{ body: { padding: 12 } }}>
+        <Descriptions column={{ xs: 1, sm: 2 }} bordered size="small" className="order-info-grid" style={{ marginBottom: 12 }}>
           <Descriptions.Item label="状态">
             <Tag>{statusLabel(order.status, t)}</Tag>
           </Descriptions.Item>
@@ -264,13 +264,6 @@ export default function AdminOrderDetailPage() {
           <Descriptions.Item label="司机实得">
             {order.driverIncomeVnd ? `${formatVnd(order.driverIncomeVnd)} VND` : "-"}
           </Descriptions.Item>
-          <Descriptions.Item label="发货" span={2}>
-            {order.pickupAddress} / {order.pickupContact} / {order.pickupPhone}
-          </Descriptions.Item>
-          <Descriptions.Item label="接货备注" span={2}>{order.pickupNote || "-"}</Descriptions.Item>
-          <Descriptions.Item label="收货" span={2}>
-            {order.deliveryAddress} / {order.deliveryContact} / {order.deliveryPhone}
-          </Descriptions.Item>
           <Descriptions.Item label="成交司机" span={2}>
             {order.matchedDriver
               ? `${order.matchedDriver.name} / ${order.matchedDriver.plateNumber || "-"} / ${order.matchedDriver.phone}`
@@ -282,7 +275,7 @@ export default function AdminOrderDetailPage() {
             </Descriptions.Item>
           ) : null}
         </Descriptions>
-        <CargoShipmentFields order={order} column={2} embedded />
+        <OrderInfoGrid order={order} showStatus={false} />
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
       </Card>
 

@@ -2,15 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { Alert, Button, Card, Descriptions, Layout, Modal, Space, Typography, message } from "antd";
-import { CargoShipmentFields } from "@/components/CargoShipmentFields";
+import { Alert, Button, Card, Input, Layout, Modal, Space, Typography, message } from "antd";
 import { CrewTrackReporter } from "@/components/CrewTrackReporter";
 import { DriverNavMaps } from "@/components/DriverNavMaps";
 import { LocaleSwitch } from "@/components/LocaleSwitch";
 import { MultiPhotoPicker } from "@/components/MultiPhotoPicker";
+import { OrderInfoGrid } from "@/components/OrderInfoGrid";
 import { OrderProofPhotos } from "@/components/OrderProofPhotos";
 import { useI18n } from "@/components/I18nProvider";
-import { apiFetch, statusLabel } from "@/lib/client";
+import { apiFetch } from "@/lib/client";
+import { canReleaseBeforePickup } from "@/lib/market-client";
 import { DRIVER_ISSUE, DRIVER_STAGES, stageLabel } from "@/lib/stages";
 import { parseProofPhotos } from "@/lib/proof-photos";
 
@@ -52,6 +53,7 @@ export default function CrewTrackPage() {
   const { t } = useI18n();
   const [order, setOrder] = useState<Detail | null>(null);
   const [missing, setMissing] = useState(false);
+  const [released, setReleased] = useState(false);
   const lastStageClick = useRef<{ key: string; at: number } | null>(null);
   const [photoModal, setPhotoModal] = useState<{ stage: PhotoStage; photos: string[] } | null>(null);
   const [submittingPhotos, setSubmittingPhotos] = useState(false);
@@ -82,16 +84,53 @@ export default function CrewTrackPage() {
     if (action === "stage_cancel") {
       setOrder((o) => (o ? { ...o, driverStage: null } : o));
     }
-    const res = await apiFetch<Detail>(`/api/crew/${token}`, { method: "POST", body: JSON.stringify({ action, ...extra }) });
+    const res = await apiFetch<Detail & { released?: boolean }>(`/api/crew/${token}`, {
+      method: "POST",
+      body: JSON.stringify({ action, ...extra }),
+    });
     setStageBusy(false);
     if (!res.ok) {
       if (prev) setOrder(prev);
       message.error(res.message || t("common.op_fail", "操作失败"));
       return false;
     }
+    if (action === "release" || res.data?.released) {
+      setReleased(true);
+      setOrder(null);
+      message.success(t("order.cancel_release_ok", "已退回匹配大厅"));
+      return true;
+    }
     if (res.data) setOrder((o) => ({ ...(o || {}), ...res.data! }));
     message.success(action === "stage_cancel" ? t("stage.cancel_ok", "已取消节点并记入日志") : t("stage.lock_ok", "节点已锁定（双击可取消）"));
     return true;
+  };
+
+  const releaseOrder = () => {
+    let reason = "";
+    Modal.confirm({
+      title: t("order.cancel_release_title", "取消履约并退回大厅？"),
+      content: (
+        <div>
+          <Typography.Paragraph type="secondary">
+            {t("driver.release_body", "尚未点「前往提货」时可取消。取消后订单退回匹配大厅，客户无需重新建单。已点前往提货需先双击撤销。")}
+          </Typography.Paragraph>
+          <Input.TextArea
+            rows={3}
+            placeholder={t("driver.release_reason_ph", "取消原因（客户可见，选填）")}
+            onChange={(e) => {
+              reason = e.target.value;
+            }}
+          />
+        </div>
+      ),
+      okText: t("order.cancel_ok", "确认取消"),
+      okButtonProps: { danger: true },
+      cancelText: t("action.cancel", "取消"),
+      onOk: async () => {
+        const ok = await act("release", { reason: reason.trim() || undefined });
+        if (!ok) return Promise.reject();
+      },
+    });
   };
 
   const openPhotoStage = (stage: PhotoStage) => {
@@ -133,6 +172,20 @@ export default function CrewTrackPage() {
     void act("stage", { stage: stageKey });
   };
 
+  if (released) {
+    return (
+      <Layout className="page-shell" style={{ background: "transparent", minHeight: "100vh", padding: 16 }}>
+        <Space style={{ width: "100%", justifyContent: "space-between", marginBottom: 16 }}>
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            {t("crew.brand", "ANTS 外勤跟踪")}
+          </Typography.Title>
+          <LocaleSwitch />
+        </Space>
+        <Alert type="success" showIcon message={t("crew.released", "已取消履约，订单已退回匹配大厅。本链接已失效。")} />
+      </Layout>
+    );
+  }
+
   if (missing) {
     return (
       <Layout className="page-shell" style={{ background: "transparent", minHeight: "100vh", padding: 16 }}>
@@ -156,6 +209,7 @@ export default function CrewTrackPage() {
   }
 
   const canStage = ["PENDING_EXECUTION", "IN_TRANSIT", "DELIVERED", "MATCHED"].includes(order.status);
+  const canRelease = canReleaseBeforePickup(order);
   const photoTitle =
     photoModal?.stage === "picked" ? t("stage.photo_pickup_title", "上传装车照片") : t("stage.photo_delivery_title", "上传卸车完成照片");
   const photoTip =
@@ -164,36 +218,28 @@ export default function CrewTrackPage() {
       : t("stage.photo_delivery_tip", "请至少上传 1 张卸车完成照片后确认已送达。客户与您均可在订单详情查看。");
 
   return (
-    <Layout className="page-shell" style={{ background: "transparent", minHeight: "100vh", padding: 16 }}>
-      <Space style={{ width: "100%", justifyContent: "space-between", marginBottom: 12 }} wrap>
+    <Layout className="page-shell" style={{ background: "transparent", minHeight: "100vh", padding: 12 }}>
+      <Space style={{ width: "100%", justifyContent: "space-between", marginBottom: 8 }} wrap>
         <div>
-          <Typography.Title level={3} style={{ margin: 0 }}>
+          <Typography.Title level={4} style={{ margin: 0 }}>
             {t("crew.brand", "ANTS 外勤跟踪")}
           </Typography.Title>
           <Typography.Text type="secondary">{order.orderNo}</Typography.Text>
         </div>
-        <LocaleSwitch />
+        <Space>
+          {canRelease ? (
+            <Button danger size="small" onClick={releaseOrder}>
+              {t("order.cancel_release", "取消履约（退回大厅）")}
+            </Button>
+          ) : null}
+          <LocaleSwitch />
+        </Space>
       </Space>
 
-      <Alert type="info" showIcon style={{ marginBottom: 12 }} message={t("crew.no_price_tip", "本页不含费用信息，仅用于履约节点、拍照与位置上报。")} />
       <CrewTrackReporter token={token} />
 
-      <Card>
-        <Descriptions column={1} bordered size="small">
-          <Descriptions.Item label={t("order.status", "状态")}>
-            {statusLabel(order.status, t)}
-            {order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : ""}
-          </Descriptions.Item>
-          <Descriptions.Item label={t("form.section_origin", "起运")}>
-            {order.pickupAddress} / {order.pickupContact} / {order.pickupPhone}
-          </Descriptions.Item>
-          <Descriptions.Item label={t("form.section_dest", "目的")}>
-            {order.deliveryAddress} / {order.deliveryContact} / {order.deliveryPhone}
-          </Descriptions.Item>
-          {order.pickupNote ? <Descriptions.Item label={t("form.note", "备注")}>{order.pickupNote}</Descriptions.Item> : null}
-        </Descriptions>
-        <CargoShipmentFields order={order} embedded />
-
+      <Card size="small" styles={{ body: { padding: 12 } }}>
+        <OrderInfoGrid order={order} />
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
         <DriverNavMaps
           pickup={{ destAddress: order.pickupAddress, destLat: order.originLat, destLng: order.originLng }}
@@ -201,28 +247,28 @@ export default function CrewTrackPage() {
         />
 
         {canStage ? (
-          <div style={{ marginTop: 16 }}>
-            <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+          <div style={{ marginTop: 12 }}>
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 8, fontSize: 12 }}>
               {t("stage.help", "单击锁定节点。「前往提货」后开始持续上报位置；「已提货 / 已送达」需上传照片。已锁定按钮置灰，双击可取消并记日志。")}
             </Typography.Paragraph>
-            <Space wrap>
-                {DRIVER_STAGES.map((stage) => {
-                  const locked = order.driverStage === stage.key;
-                  return (
-                    <Button
-                      key={stage.key}
-                      type={locked ? "default" : "primary"}
-                      ghost={!locked}
-                      loading={stageBusy && !locked}
-                      disabled={stageBusy || (order.status === "DELIVERED" && stage.key !== "delivered" && !locked)}
-                      style={locked ? { background: "#cbd5e1", borderColor: "#94a3b8", color: "#475569" } : undefined}
-                      onClick={() => onStageClick(stage.key)}
-                    >
-                      {stageLabel(stage.key, t)}
-                      {locked ? t("common.locked", "（已锁定）") : ""}
-                    </Button>
-                  );
-                })}
+            <Space wrap size={[8, 8]}>
+              {DRIVER_STAGES.map((stage) => {
+                const locked = order.driverStage === stage.key;
+                return (
+                  <Button
+                    key={stage.key}
+                    type={locked ? "default" : "primary"}
+                    ghost={!locked}
+                    loading={stageBusy && !locked}
+                    disabled={stageBusy || (order.status === "DELIVERED" && stage.key !== "delivered" && !locked)}
+                    style={locked ? { background: "#cbd5e1", borderColor: "#94a3b8", color: "#475569" } : undefined}
+                    onClick={() => onStageClick(stage.key)}
+                  >
+                    {stageLabel(stage.key, t)}
+                    {locked ? t("common.locked", "（已锁定）") : ""}
+                  </Button>
+                );
+              })}
               <Button
                 danger
                 type={order.driverStage === DRIVER_ISSUE.key ? "default" : "primary"}
@@ -237,7 +283,7 @@ export default function CrewTrackPage() {
             </Space>
           </div>
         ) : (
-          <Alert style={{ marginTop: 16 }} type="warning" showIcon message={t("crew.not_ready", "订单尚未进入履约阶段，暂不可操作节点。")} />
+          <Alert style={{ marginTop: 12 }} type="warning" showIcon message={t("crew.not_ready", "订单尚未进入履约阶段，暂不可操作节点。")} />
         )}
       </Card>
 

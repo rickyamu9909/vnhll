@@ -118,6 +118,9 @@ export default function OrdersPage() {
               <ActionButton href={`/orders/${row.id}`} tone="primary">
                 {t("action.detail", "详情")}
               </ActionButton>
+              <ActionButton href={`/orders/new?from=${row.id}`} tone="orange">
+                {t("action.copy", "复制新建")}
+              </ActionButton>
               {["FAILED", "REJECTED"].includes(row.status) ? (
                 <ActionButton href={`/orders/new?from=${row.id}`} tone="orange">
                   {t("order.republish", "改价重发")}
@@ -126,6 +129,13 @@ export default function OrdersPage() {
               <ActionButton href={`/orders/${row.id}/track`} tone="cyan">
                 {t("action.track", "轨迹")}
               </ActionButton>
+              {canCustomerCancel(row) ? (
+                <ActionButton tone="danger" onClick={() => cancelOrder(row.id)}>
+                  {["PENDING_EXECUTION", "MATCHED"].includes(row.status)
+                    ? t("order.cancel_release", "取消履约")
+                    : t("action.cancel", "取消")}
+                </ActionButton>
+              ) : null}
             </Space>
           </Card>
         ))}

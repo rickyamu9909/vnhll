@@ -803,7 +803,7 @@ export async function adminCancelOrder(orderId: string, adminId: string, reason?
 export async function releaseAcceptedOrder(
   orderId: string,
   actorId: string,
-  opts?: { reason?: string; asAdmin?: boolean; asCustomer?: boolean }
+  opts?: { reason?: string; asAdmin?: boolean; asCustomer?: boolean; asCrew?: boolean }
 ) {
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order) throw new Error("订单不存在");
@@ -812,7 +812,7 @@ export async function releaseAcceptedOrder(
     throw new Error("已点「前往提货」后不可取消；请先双击撤销该节点，或联系平台");
   }
 
-  if (!opts?.asAdmin) {
+  if (!opts?.asAdmin && !opts?.asCrew) {
     if (opts?.asCustomer) {
       if (order.customerId !== actorId) throw new Error("无权取消该订单");
     } else {
@@ -833,7 +833,13 @@ export async function releaseAcceptedOrder(
 
   const reason =
     (opts?.reason || "").trim() ||
-    (opts?.asAdmin ? "平台取消履约回大厅" : opts?.asCustomer ? "客户取消履约，退回匹配大厅" : "车队临时取消");
+    (opts?.asAdmin
+      ? "平台取消履约回大厅"
+      : opts?.asCustomer
+        ? "客户取消履约，退回匹配大厅"
+        : opts?.asCrew
+          ? "外勤链接取消履约"
+          : "车队临时取消");
   const cfg = await getConfig();
   const deadlines = buildDeadlines(new Date(), order.pickupAt, cfg);
   let matchPath = order.matchPath;
@@ -905,7 +911,13 @@ export async function releaseAcceptedOrder(
   }
   await logOp(
     actorId,
-    opts?.asAdmin ? "ORDER_RELEASE_ADMIN" : opts?.asCustomer ? "ORDER_RELEASE_CUSTOMER" : "ORDER_RELEASE",
+    opts?.asAdmin
+      ? "ORDER_RELEASE_ADMIN"
+      : opts?.asCustomer
+        ? "ORDER_RELEASE_CUSTOMER"
+        : opts?.asCrew
+          ? "ORDER_RELEASE_CREW"
+          : "ORDER_RELEASE",
     "order",
     orderId,
     reason
