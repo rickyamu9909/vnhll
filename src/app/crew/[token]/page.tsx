@@ -190,9 +190,9 @@ export default function CrewTrackPage() {
           <Descriptions.Item label={t("form.section_dest", "目的")}>
             {order.deliveryAddress} / {order.deliveryContact} / {order.deliveryPhone}
           </Descriptions.Item>
-          <CargoShipmentFields order={order} />
           {order.pickupNote ? <Descriptions.Item label={t("form.note", "备注")}>{order.pickupNote}</Descriptions.Item> : null}
         </Descriptions>
+        <CargoShipmentFields order={order} embedded />
 
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
         <DriverNavMaps

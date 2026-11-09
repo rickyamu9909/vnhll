@@ -1,6 +1,6 @@
 "use client";
 
-import { Descriptions } from "antd";
+import { Card, Descriptions } from "antd";
 import dayjs from "dayjs";
 import { useI18n } from "@/components/I18nProvider";
 import { vehicleLabel } from "@/lib/client";
@@ -30,8 +30,19 @@ function dimsText(items?: CargoShipmentInfo["cargoItems"]) {
   return items.map((it) => `${it.lengthCm}×${it.widthCm}×${it.heightCm}cm ×${it.quantity}`).join("；");
 }
 
-/** 司机详情 / 跟踪链接共用的货物履约字段 */
-export function CargoShipmentFields({ order }: { order: CargoShipmentInfo }) {
+/**
+ * 独立 Descriptions，不可把 Descriptions.Item 塞进父级 Descriptions（antd 认不出自定义组件里的 Item）。
+ */
+export function CargoShipmentFields({
+  order,
+  column = 1,
+  embedded = false,
+}: {
+  order: CargoShipmentInfo;
+  column?: number;
+  /** true：不包 Card，直接输出 Descriptions（嵌在已有 Card 内） */
+  embedded?: boolean;
+}) {
   const { t } = useI18n();
   const weight =
     order.weightTons != null
@@ -39,9 +50,12 @@ export function CargoShipmentFields({ order }: { order: CargoShipmentInfo }) {
       : order.cargoWeightKg != null
         ? Number((order.cargoWeightKg / 1000).toFixed(3))
         : null;
-  return (
-    <>
-      <Descriptions.Item label={t("form.cargo_name", "货物名称")}>{order.cargoName || "-"}</Descriptions.Item>
+
+  const body = (
+    <Descriptions column={column} bordered size="small" title={embedded ? t("form.section_cargo", "货物") : undefined}>
+      <Descriptions.Item label={t("form.cargo_name", "货物名称")} span={column}>
+        {order.cargoName || "-"}
+      </Descriptions.Item>
       <Descriptions.Item label={t("form.pickup_at", "接货时间")}>{fmtTime(order.pickupAt)}</Descriptions.Item>
       <Descriptions.Item label={t("form.eta", "预计送达")}>{fmtTime(order.etaAt)}</Descriptions.Item>
       <Descriptions.Item label={t("form.type", "类型")}>
@@ -57,8 +71,19 @@ export function CargoShipmentFields({ order }: { order: CargoShipmentInfo }) {
       <Descriptions.Item label={t("form.volume", "总体积(m³)")}>
         {order.cargoVolumeM3 != null ? order.cargoVolumeM3 : "-"}
       </Descriptions.Item>
-      <Descriptions.Item label={t("form.dims", "长cm×宽cm×高cm×数量")}>{dimsText(order.cargoItems)}</Descriptions.Item>
-      <Descriptions.Item label={t("form.size_note", "尺寸备注")}>{order.abnormalNote || "-"}</Descriptions.Item>
-    </>
+      <Descriptions.Item label={t("form.dims", "长cm×宽cm×高cm×数量")} span={column}>
+        {dimsText(order.cargoItems)}
+      </Descriptions.Item>
+      <Descriptions.Item label={t("form.size_note", "尺寸备注")} span={column}>
+        {order.abnormalNote || "-"}
+      </Descriptions.Item>
+    </Descriptions>
+  );
+
+  if (embedded) return <div style={{ marginTop: 16 }}>{body}</div>;
+  return (
+    <Card size="small" title={t("form.section_cargo", "货物")} style={{ marginTop: 12 }}>
+      {body}
+    </Card>
   );
 }

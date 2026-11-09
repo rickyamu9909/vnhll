@@ -10,7 +10,8 @@ import { BackButton } from "@/components/BackButton";
 import { OrderProofPhotos } from "@/components/OrderProofPhotos";
 import { PostPublishGuide } from "@/components/PostPublishGuide";
 import { useI18n } from "@/components/I18nProvider";
-import { apiFetch, statusLabel, vehicleLabel } from "@/lib/client";
+import { apiFetch, statusLabel } from "@/lib/client";
+import { CargoShipmentFields } from "@/components/CargoShipmentFields";
 import { canCustomerCancel } from "@/lib/market-client";
 import { formatVnd } from "@/lib/money";
 
@@ -23,13 +24,19 @@ type OrderDetail = {
   pickupPhone: string;
   pickupNote?: string;
   pickupAt: string;
+  etaAt?: string | null;
   deliveryAddress: string;
   deliveryContact: string;
   deliveryPhone: string;
   cargoName: string;
+  cargoType?: string | null;
+  packaging?: string | null;
+  weightTons?: number | null;
   cargoWeightKg: number;
   cargoVolumeM3: number;
   vehicleType: string;
+  abnormalNote?: string | null;
+  cargoItems?: Array<{ lengthCm: number; widthCm: number; heightCm: number; quantity: number }>;
   customerBidVnd: string;
   rejectReason?: string | null;
   notifyNote?: string | null;
@@ -274,9 +281,6 @@ function OrderDetailInner() {
               <Descriptions.Item label={t("order.plate", "车牌号")}>{order.plateNumber || "-"}</Descriptions.Item>
             </>
           ) : null}
-          <Descriptions.Item label={t("order.pickup_at", "预约接货时间")}>
-            {dayjs(order.pickupAt).format("YYYY-MM-DD HH:mm")}
-          </Descriptions.Item>
           <Descriptions.Item label={t("order.pickup_address", "发货地址")}>
             {order.pickupAddress} / {order.pickupContact} / {order.pickupPhone}
           </Descriptions.Item>
@@ -284,15 +288,13 @@ function OrderDetailInner() {
           <Descriptions.Item label={t("order.delivery_address", "收货地址")}>
             {order.deliveryAddress} / {order.deliveryContact} / {order.deliveryPhone}
           </Descriptions.Item>
-          <Descriptions.Item label={t("order.cargo_name", "货物")}>
-            {order.cargoName} · {order.cargoWeightKg}kg · {order.cargoVolumeM3}m³ · {vehicleLabel(order.vehicleType, t)}
-          </Descriptions.Item>
           {order.rejectReason ? (
             <Descriptions.Item label={t("order.reject_reason", "拒绝原因")}>
               <Typography.Text type="danger">{order.rejectReason}</Typography.Text>
             </Descriptions.Item>
           ) : null}
         </Descriptions>
+        <CargoShipmentFields order={order} embedded />
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
         {order.carrierBids && order.carrierBids.length > 0 ? (
           <Table

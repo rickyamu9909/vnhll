@@ -235,6 +235,19 @@ export default function DriverOrderDetail() {
           </Button>
         ) : null}
       </Space>
+      {canReleaseBeforePickup(order) ? (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={t("driver.release_tip", "订单尚未点「前往提货」，可取消履约退回大厅。点过前往提货后需先双击撤销该节点。")}
+          action={
+            <Button size="small" danger onClick={releaseOrder}>
+              {t("driver.release", "取消履约（退回大厅）")}
+            </Button>
+          }
+        />
+      ) : null}
       {order.myBidPriceVnd ? <Alert type="success" showIcon style={{ marginBottom: 12 }} message={t("driver.bid_banner", "本单已进入「我的订单 · 已报价」，不会再出现在货源大厅。")} /> : null}
       <Card>
         <Descriptions column={1} bordered size="small">
@@ -258,8 +271,8 @@ export default function DriverOrderDetail() {
           <Descriptions.Item label={t("form.section_dest", "目的")}>
             {order.deliveryAddress} / {order.deliveryContact} / {order.deliveryPhone}
           </Descriptions.Item>
-          <CargoShipmentFields order={order} />
         </Descriptions>
+        <CargoShipmentFields order={order} embedded />
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
         {order.myBidPriceVnd ? (
           <Alert
