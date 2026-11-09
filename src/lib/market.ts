@@ -18,10 +18,10 @@ import { scoreRouteFit, SUGGEST_MIN_SCORE } from "./route-score";
 import { DRIVER_ISSUE, DRIVER_STAGES } from "./stages";
 import { shareOnForStatus, stageEnablesTracking } from "./track";
 import { capacityMatchBlock, placeById, placeFromText } from "./places";
-import { canReleaseBeforePickup } from "./market-client";
+import { canHardCancelStatus, canReleaseBeforePickup } from "./market-client";
 
 export { parseProofPhotos } from "./proof-photos";
-export { canReleaseBeforePickup };
+export { canCustomerCancel, canHardCancelStatus, canReleaseBeforePickup } from "./market-client";
 
 export type CargoItemInput = {
   lengthCm: number;
@@ -162,6 +162,7 @@ export function parseOrderBody(body: Record<string, unknown>) {
     pickupAt,
     etaAt,
     targetPriceVnd,
+    cargoName: body.cargoName ? String(body.cargoName).trim() : "",
     abnormalNote: body.abnormalNote ? String(body.abnormalNote) : null,
     note: body.note ? String(body.note) : null,
     originLat,
@@ -184,7 +185,8 @@ export function parseOrderBody(body: Record<string, unknown>) {
 }
 
 function shipmentData(parsed: ReturnType<typeof parseOrderBody>, extra: Record<string, unknown>) {
-  const cargoName = parsed.items.map((i) => `${i.lengthCm}x${i.widthCm}x${i.heightCm}cm x${i.quantity}`).join("; ");
+  const dimsName = parsed.items.map((i) => `${i.lengthCm}x${i.widthCm}x${i.heightCm}cm x${i.quantity}`).join("; ");
+  const cargoName = parsed.cargoName || dimsName || "货物";
   return {
     pickupAddress: [parsed.originProvince, parsed.originCity, parsed.originAddress].filter(Boolean).join(" ") || "-",
     pickupContact: parsed.originContact,
@@ -194,7 +196,7 @@ function shipmentData(parsed: ReturnType<typeof parseOrderBody>, extra: Record<s
     deliveryAddress: [parsed.destProvince, parsed.destCity, parsed.destAddress].filter(Boolean).join(" ") || "-",
     deliveryContact: parsed.destContact,
     deliveryPhone: parsed.destPhone,
-    cargoName: cargoName || "货物",
+    cargoName,
     cargoWeightKg: parsed.weightTons * 1000,
     cargoVolumeM3: parsed.cargoVolumeM3,
     vehicleType: parsed.vehicleType,
@@ -514,6 +516,43 @@ export async function rejectAllBids(orderId: string, customerId: string) {
   return republish(orderId, customerId, "客户拒绝全部报价，自动重新发布", null);
 }
 
+/** 拒绝单条报价：删除该报价，订单继续匹配；该司机可重新报价 */
+export async function rejectBid(orderId: string, customerId: string, bidId: string) {
+  await sweepDeadlines();
+  const order = await prisma.order.findFirst({ where: { id: orderId, customerId } });
+  const rejectable: OrderStatus[] = [OrderStatus.PENDING_CONFIRM, OrderStatus.BIDDING, OrderStatus.OPEN];
+  if (!order || !rejectable.includes(order.status)) {
+    throw new Error("当前不可拒绝报价");
+  }
+  if (order.matchPath !== MatchPath.B) throw new Error("仅询价订单可拒绝报价");
+  const bid = await prisma.carrierBid.findFirst({ where: { id: bidId, orderId, publishRound: order.publishRound } });
+  if (!bid) throw new Error("报价不存在或已失效");
+  await prisma.carrierBid.delete({ where: { id: bid.id } });
+  const remaining = await prisma.carrierBid.count({ where: { orderId, publishRound: order.publishRound } });
+  const note = `客户拒绝报价 ${bid.priceVnd.toString()} VND，继续匹配`;
+  let updated = order;
+  if (remaining === 0) {
+    updated = await prisma.order.update({
+      where: { id: orderId },
+      data: {
+        status: OrderStatus.OPEN,
+        confirmDeadline: null,
+        statusLogs: { create: { fromStatus: order.status, toStatus: OrderStatus.OPEN, note, operatorId: customerId } },
+      },
+    });
+  } else {
+    updated = await prisma.order.update({
+      where: { id: orderId },
+      data: {
+        statusLogs: { create: { fromStatus: order.status, toStatus: order.status, note, operatorId: customerId } },
+      },
+    });
+  }
+  await notify(bid.bidderUserId, "报价未通过", `订单 ${order.orderNo} 的报价未被接受，可重新报价。`, { href: `/driver/orders/${order.id}` });
+  await logOp(customerId, "ORDER_REJECT_BID", "order", orderId, bidId);
+  return updated;
+}
+
 export async function auditOrder(orderId: string, adminId: string, pass: boolean, reason?: string) {
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order || (order.status !== OrderStatus.LOCKED && order.status !== OrderStatus.PENDING_AUDIT)) {
@@ -713,8 +752,12 @@ export async function extendOrder(orderId: string, customerId: string) {
 export async function cancelOrder(orderId: string, customerId: string) {
   const order = await prisma.order.findFirst({ where: { id: orderId, customerId } });
   if (!order) throw new Error("订单不存在");
-  const ok: OrderStatus[] = [OrderStatus.OPEN, OrderStatus.PENDING_CONFIRM, OrderStatus.FAILED, OrderStatus.REJECTED, OrderStatus.PENDING_REVIEW];
-  if (!ok.includes(order.status)) throw new Error("当前状态不可取消");
+  if (canReleaseBeforePickup(order)) {
+    return releaseAcceptedOrder(orderId, customerId, { asCustomer: true, reason: "客户取消履约，退回匹配大厅" });
+  }
+  if (!canHardCancelStatus(order.status)) {
+    throw new Error("当前状态不可取消；已点「前往提货」后请先撤销该节点，或联系平台");
+  }
   return prisma.order.update({
     where: { id: orderId },
     data: {
@@ -725,38 +768,72 @@ export async function cancelOrder(orderId: string, customerId: string) {
   });
 }
 
+/** 管理端取消：早期→CANCELLED；待执行且未点前往提货→退回大厅 */
+export async function adminCancelOrder(orderId: string, adminId: string, reason?: string) {
+  const order = await prisma.order.findUnique({ where: { id: orderId } });
+  if (!order) throw new Error("订单不存在");
+  if (canReleaseBeforePickup(order)) {
+    return releaseAcceptedOrder(orderId, adminId, {
+      asAdmin: true,
+      reason: (reason || "").trim() || "平台取消履约，退回匹配大厅",
+    });
+  }
+  if (!canHardCancelStatus(order.status)) {
+    throw new Error("当前状态不可取消；已点「前往提货」后不可取消");
+  }
+  const note = (reason || "").trim() || "平台取消订单";
+  const updated = await prisma.order.update({
+    where: { id: orderId },
+    data: {
+      status: OrderStatus.CANCELLED,
+      trackShareOn: false,
+      notifyNote: note,
+      statusLogs: { create: { fromStatus: order.status, toStatus: OrderStatus.CANCELLED, note, operatorId: adminId } },
+    },
+  });
+  if (order.customerId) await notify(order.customerId, "订单已取消", `订单 ${order.orderNo}：${note}`);
+  await logOp(adminId, "ORDER_ADMIN_CANCEL", "order", orderId);
+  return updated;
+}
+
 /**
- * 车队/管理端取消已成交履约：原单回到 OPEN 匹配大厅，无需客户重新建单。
- * 仅未提货前（待执行/已匹配，且节点未到已提货）可操作。
+ * 取消已成交履约：原单回到 OPEN 匹配大厅，无需客户重新建单。
+ * 仅待执行/已匹配，且尚未点「前往提货」时可操作。
  */
 export async function releaseAcceptedOrder(
   orderId: string,
   actorId: string,
-  opts?: { reason?: string; asAdmin?: boolean }
+  opts?: { reason?: string; asAdmin?: boolean; asCustomer?: boolean }
 ) {
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order) throw new Error("订单不存在");
 
   if (!canReleaseBeforePickup(order)) {
-    throw new Error("仅未提货前可取消履约回大厅；已提货后请联系平台处理");
+    throw new Error("已点「前往提货」后不可取消；请先双击撤销该节点，或联系平台");
   }
 
   if (!opts?.asAdmin) {
-    const actor = await prisma.user.findUnique({ where: { id: actorId } });
-    if (!actor || (actor.role !== "CARRIER_MAIN" && actor.role !== "CARRIER_SUB")) {
-      throw new Error("无权取消该订单履约");
+    if (opts?.asCustomer) {
+      if (order.customerId !== actorId) throw new Error("无权取消该订单");
+    } else {
+      const actor = await prisma.user.findUnique({ where: { id: actorId } });
+      if (!actor || (actor.role !== "CARRIER_MAIN" && actor.role !== "CARRIER_SUB")) {
+        throw new Error("无权取消该订单履约");
+      }
+      const owners = [order.acceptedByUserId, order.assignedToUserId].filter(Boolean) as string[];
+      let allowedActor = owners.includes(actorId);
+      if (!allowedActor && actor.role === "CARRIER_MAIN") {
+        const subs = await prisma.user.findMany({ where: { parentUserId: actorId }, select: { id: true } });
+        const subIds = new Set(subs.map((s) => s.id));
+        allowedActor = owners.some((id) => id === actorId || subIds.has(id));
+      }
+      if (!allowedActor) throw new Error("无权取消该订单履约");
     }
-    const owners = [order.acceptedByUserId, order.assignedToUserId].filter(Boolean) as string[];
-    let allowedActor = owners.includes(actorId);
-    if (!allowedActor && actor.role === "CARRIER_MAIN") {
-      const subs = await prisma.user.findMany({ where: { parentUserId: actorId }, select: { id: true } });
-      const subIds = new Set(subs.map((s) => s.id));
-      allowedActor = owners.some((id) => id === actorId || subIds.has(id));
-    }
-    if (!allowedActor) throw new Error("无权取消该订单履约");
   }
 
-  const reason = (opts?.reason || "").trim() || (opts?.asAdmin ? "平台取消履约回大厅" : "车队临时取消");
+  const reason =
+    (opts?.reason || "").trim() ||
+    (opts?.asAdmin ? "平台取消履约回大厅" : opts?.asCustomer ? "客户取消履约，退回匹配大厅" : "车队临时取消");
   const cfg = await getConfig();
   const deadlines = buildDeadlines(new Date(), order.pickupAt, cfg);
   let matchPath = order.matchPath;
@@ -809,13 +886,30 @@ export async function releaseAcceptedOrder(
     });
   });
 
-  await notify(
-    order.customerId,
-    "承运方取消履约",
-    `订单 ${order.orderNo} 承运方已取消，已重新进入匹配，无需重新建单。原因：${reason}`,
-    { href: `/orders/${order.id}` }
+  if (!opts?.asCustomer) {
+    await notify(
+      order.customerId,
+      "承运方取消履约",
+      `订单 ${order.orderNo} 承运方已取消，已重新进入匹配，无需重新建单。原因：${reason}`,
+      { href: `/orders/${order.id}` }
+    );
+  }
+  const owners = [order.acceptedByUserId, order.assignedToUserId].filter(Boolean) as string[];
+  if (opts?.asCustomer || opts?.asAdmin) {
+    for (const uid of new Set(owners)) {
+      if (uid === actorId) continue;
+      await notify(uid, "订单已退回匹配", `订单 ${order.orderNo} 已取消履约并退回大厅。原因：${reason}`, {
+        href: `/driver/orders/${order.id}`,
+      });
+    }
+  }
+  await logOp(
+    actorId,
+    opts?.asAdmin ? "ORDER_RELEASE_ADMIN" : opts?.asCustomer ? "ORDER_RELEASE_CUSTOMER" : "ORDER_RELEASE",
+    "order",
+    orderId,
+    reason
   );
-  await logOp(actorId, opts?.asAdmin ? "ORDER_RELEASE_ADMIN" : "ORDER_RELEASE", "order", orderId, reason);
   void locateAndSuggestOrder(orderId).catch((error) => console.error("suggest-order", error));
   return updated;
 }

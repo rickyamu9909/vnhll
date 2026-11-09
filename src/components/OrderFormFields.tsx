@@ -294,6 +294,11 @@ export function OrderFormFields({ addressUserId, addressMode = "self" }: { addre
 
       <div className="order-section">{t("form.section_cargo", "货物")}</div>
       <Row gutter={8}>
+        <Col xs={24} md={6}>
+          <Form.Item name="cargoName" label={t("form.cargo_name", "货物名称")}>
+            <Input allowClear placeholder={t("form.cargo_name_ph", "选填，如：电子配件 / máy lạnh")} maxLength={120} />
+          </Form.Item>
+        </Col>
         <Col xs={12} md={4}>
           <Form.Item name="cargoType" label={t("form.type", "类型")}>
             <Select options={cargoOptions} />

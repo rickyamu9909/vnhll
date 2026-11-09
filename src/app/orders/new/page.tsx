@@ -14,11 +14,11 @@ import { orderToFormValues, pickupIsPast, type OrderFormSource } from "@/lib/ord
 type HistoryOrder = OrderFormSource & { id: string; orderNo: string };
 
 function withDates(order: OrderFormSource) {
-  const values = orderToFormValues(order);
+  const values = orderToFormValues(order, { omitSchedule: true });
   return {
     ...values,
-    pickupAt: values.pickupAt ? dayjs(values.pickupAt) : undefined,
-    etaAt: values.etaAt ? dayjs(values.etaAt) : undefined,
+    pickupAt: undefined,
+    etaAt: undefined,
   };
 }
 
@@ -32,8 +32,8 @@ function NewOrderPage() {
 
   const fill = (order: OrderFormSource) => {
     form.setFieldsValue(withDates(order));
-    setPastPickup(pickupIsPast(order.pickupAt));
-    message.success("已填入历史订单，请核对后提交");
+    setPastPickup(false);
+    message.success(t("order.copy_filled", "已填入历史订单（不含接货/送达时间），请核对后提交"));
   };
 
   const fillFromId = async (id: string) => {
@@ -85,6 +85,7 @@ function NewOrderPage() {
           onFinish={onFinish}
           initialValues={{ cargoType: "GENERAL", packaging: "CARTON", cargoItems: [{ quantity: 1 }] }}
         >
+          {from ? <Alert type="info" showIcon style={{ marginBottom: 12 }} message={t("order.copy_tip", "复制新建不带接货时间和预计送达时间，请重新填写")} /> : null}
           {pastPickup ? <Alert type="warning" showIcon style={{ marginBottom: 12 }} message={t("form.past_pickup", "复制的接货时间已过，请改成新的时间后再提交")} /> : null}
           <OrderFormFields />
           <Space>

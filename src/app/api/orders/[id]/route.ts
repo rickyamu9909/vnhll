@@ -11,6 +11,7 @@ import {
   customerRevise,
   extendOrder,
   rejectAllBids,
+  rejectBid,
   stripCustomer,
   sweepDeadlines,
 } from "@/lib/market";
@@ -50,12 +51,14 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
   const view = stripCustomer(order as unknown as Record<string, unknown>);
   if (!SHOW_BIDS.includes(order.status)) view.carrierBids = [];
   else {
-    view.carrierBids = order.carrierBids.map((b) => ({
-      id: b.id,
-      priceVnd: b.priceVnd.toString(),
-      bidderName: b.bidder.displayName || b.bidder.username,
-      createdAt: b.createdAt,
-    }));
+    view.carrierBids = order.carrierBids
+      .filter((b) => b.publishRound === order.publishRound)
+      .map((b) => ({
+        id: b.id,
+        priceVnd: b.priceVnd.toString(),
+        bidderName: b.bidder.displayName || b.bidder.username,
+        createdAt: b.createdAt,
+      }));
   }
   const showDriverStatuses: OrderStatus[] = [
     OrderStatus.PENDING_EXECUTION,
@@ -104,6 +107,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     if (action === "cancel") return jsonOk(await cancelOrder(params.id, user!.id));
     if (action === "confirm_complete") return jsonOk(await customerComplete(params.id, user!.id));
     if (action === "confirm_bid") return jsonOk(await confirmBid(params.id, user!.id, String(body.bidId)));
+    if (action === "reject_bid") return jsonOk(await rejectBid(params.id, user!.id, String(body.bidId)));
     if (action === "reject_all") return jsonOk(await rejectAllBids(params.id, user!.id));
     if (action === "extend") return jsonOk(await extendOrder(params.id, user!.id));
     if (action === "place_unused") return jsonOk(toBigIntMoney(0));

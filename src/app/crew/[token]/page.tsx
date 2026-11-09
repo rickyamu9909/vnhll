@@ -3,13 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { Alert, Button, Card, Descriptions, Layout, Modal, Space, Typography, message } from "antd";
+import { CargoShipmentFields } from "@/components/CargoShipmentFields";
 import { CrewTrackReporter } from "@/components/CrewTrackReporter";
 import { DriverNavMaps } from "@/components/DriverNavMaps";
 import { LocaleSwitch } from "@/components/LocaleSwitch";
 import { MultiPhotoPicker } from "@/components/MultiPhotoPicker";
 import { OrderProofPhotos } from "@/components/OrderProofPhotos";
 import { useI18n } from "@/components/I18nProvider";
-import { apiFetch, statusLabel, vehicleLabel } from "@/lib/client";
+import { apiFetch, statusLabel } from "@/lib/client";
 import { DRIVER_ISSUE, DRIVER_STAGES, stageLabel } from "@/lib/stages";
 import { parseProofPhotos } from "@/lib/proof-photos";
 
@@ -32,6 +33,11 @@ type Detail = {
   cargoVolumeM3?: number;
   weightTons?: number | null;
   vehicleType?: string | null;
+  cargoType?: string | null;
+  packaging?: string | null;
+  abnormalNote?: string | null;
+  etaAt?: string | null;
+  cargoItems?: Array<{ lengthCm: number; widthCm: number; heightCm: number; quantity: number }>;
   driverStage?: string | null;
   pickupPhotos?: string | null;
   deliveryPhotos?: string | null;
@@ -184,11 +190,7 @@ export default function CrewTrackPage() {
           <Descriptions.Item label={t("form.section_dest", "目的")}>
             {order.deliveryAddress} / {order.deliveryContact} / {order.deliveryPhone}
           </Descriptions.Item>
-          <Descriptions.Item label={t("order.cargo_name", "货物")}>{order.cargoName}</Descriptions.Item>
-          <Descriptions.Item label={t("order.weight", "重量(吨)")}>
-            {order.weightTons ?? (order.cargoWeightKg != null ? (order.cargoWeightKg / 1000).toFixed(2) : "-")}
-          </Descriptions.Item>
-          <Descriptions.Item label={t("form.vehicle", "车型")}>{order.vehicleType ? vehicleLabel(order.vehicleType, t) : "-"}</Descriptions.Item>
+          <CargoShipmentFields order={order} />
           {order.pickupNote ? <Descriptions.Item label={t("form.note", "备注")}>{order.pickupNote}</Descriptions.Item> : null}
         </Descriptions>
 

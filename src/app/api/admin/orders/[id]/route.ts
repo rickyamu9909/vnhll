@@ -4,7 +4,7 @@ import { getSession, requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { jsonFail, jsonOk } from "@/lib/api";
 import { calcCommission, serializeMoney, toBigIntMoney } from "@/lib/money";
-import { advanceOrder, auditOrder, releaseAcceptedOrder } from "@/lib/market";
+import { adminCancelOrder, advanceOrder, auditOrder, releaseAcceptedOrder } from "@/lib/market";
 import { buildDriverNotifyMessage } from "@/lib/notify";
 import { ORDER_STATUS_FLOW } from "@/lib/order";
 import { shareOnForStatus } from "@/lib/track";
@@ -229,6 +229,15 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
       return jsonOk(serializeMoney(updated as unknown as Record<string, unknown>));
     } catch (e) {
       return jsonFail((e as Error).message || "退回匹配失败");
+    }
+  }
+
+  if (action === "cancel") {
+    try {
+      const updated = await adminCancelOrder(params.id, user!.id, body.reason ? String(body.reason) : undefined);
+      return jsonOk(serializeMoney(updated as unknown as Record<string, unknown>));
+    } catch (e) {
+      return jsonFail((e as Error).message || "取消失败");
     }
   }
 

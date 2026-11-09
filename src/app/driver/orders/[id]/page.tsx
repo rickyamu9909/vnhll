@@ -11,6 +11,7 @@ import { apiFetch, pathLabel, statusLabel } from "@/lib/client";
 import { useI18n } from "@/components/I18nProvider";
 import { formatVnd } from "@/lib/money";
 import { DriverNavMaps } from "@/components/DriverNavMaps";
+import { CargoShipmentFields } from "@/components/CargoShipmentFields";
 import { canReleaseBeforePickup } from "@/lib/market-client";
 import { DRIVER_ISSUE, DRIVER_STAGES, stageLabel } from "@/lib/stages";
 import { parseProofPhotos } from "@/lib/proof-photos";
@@ -35,7 +36,16 @@ type Detail = {
   platformFeeVnd?: string | null;
   driverIncomeVnd?: string | null;
   cargoName: string;
-  weightTons?: number;
+  pickupAt?: string | null;
+  etaAt?: string | null;
+  cargoType?: string | null;
+  packaging?: string | null;
+  weightTons?: number | null;
+  cargoWeightKg?: number | null;
+  vehicleType?: string | null;
+  cargoVolumeM3?: number | null;
+  abnormalNote?: string | null;
+  cargoItems?: Array<{ lengthCm: number; widthCm: number; heightCm: number; quantity: number }>;
   myBidPriceVnd?: string | null;
   driverStage?: string | null;
   pickupPhotos?: string | null;
@@ -248,7 +258,7 @@ export default function DriverOrderDetail() {
           <Descriptions.Item label={t("form.section_dest", "目的")}>
             {order.deliveryAddress} / {order.deliveryContact} / {order.deliveryPhone}
           </Descriptions.Item>
-          <Descriptions.Item label={t("order.cargo_name", "货物")}>{order.cargoName}</Descriptions.Item>
+          <CargoShipmentFields order={order} />
         </Descriptions>
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
         {order.myBidPriceVnd ? (

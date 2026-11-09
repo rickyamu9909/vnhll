@@ -11,6 +11,7 @@ import { OrderProofPhotos } from "@/components/OrderProofPhotos";
 import { PostPublishGuide } from "@/components/PostPublishGuide";
 import { useI18n } from "@/components/I18nProvider";
 import { apiFetch, statusLabel, vehicleLabel } from "@/lib/client";
+import { canCustomerCancel } from "@/lib/market-client";
 import { formatVnd } from "@/lib/money";
 
 type OrderDetail = {
@@ -44,6 +45,7 @@ type OrderDetail = {
   suggestCount?: number;
   pickupPhotos?: string | null;
   deliveryPhotos?: string | null;
+  driverStage?: string | null;
   carrierBids?: Array<{ id: string; priceVnd: string; bidderName: string }>;
   matchedDriver?: { name: string; plateNumber?: string | null } | null;
 };
@@ -99,20 +101,25 @@ function OrderDetailInner() {
   };
 
   const cancelOrder = () => {
+    const release = order ? ["PENDING_EXECUTION", "MATCHED"].includes(order.status) : false;
     Modal.confirm({
-      title: "确认取消该订单？",
-      okText: "确认取消",
+      title: release ? t("order.cancel_release_title", "取消履约并退回大厅？") : t("order.cancel_title", "确认取消该订单？"),
+      content: release
+        ? t("order.cancel_release_body", "订单将重新进入匹配，无需重新建单。已点「前往提货」后不可取消。")
+        : undefined,
+      okText: t("order.cancel_ok", "确认取消"),
       okButtonProps: { danger: true },
+      cancelText: t("action.cancel", "取消"),
       onOk: async () => {
         const res = await apiFetch(`/api/orders/${id}`, {
           method: "POST",
           body: JSON.stringify({ action: "cancel" }),
         });
         if (!res.ok) {
-          message.error(res.message || "取消失败");
+          message.error(res.message || t("common.op_fail", "取消失败"));
           return;
         }
-        message.success("订单已取消");
+        message.success(release ? t("order.cancel_release_ok", "已退回匹配大厅") : t("order.cancelled", "订单已取消"));
         load();
       },
     });
@@ -194,11 +201,13 @@ function OrderDetailInner() {
                 {t("action.edit", "修改")}
               </ActionButton>
             ) : null}
-            {["PENDING_REVIEW", "BIDDING", "REJECTED", "OPEN", "PENDING_CONFIRM", "FAILED"].includes(order.status) && (
+            {canCustomerCancel(order) ? (
               <ActionButton tone="danger" loading={loading} onClick={cancelOrder}>
-                {t("action.cancel", "取消订单")}
+                {["PENDING_EXECUTION", "MATCHED"].includes(order.status)
+                  ? t("order.cancel_release", "取消履约（退回大厅）")
+                  : t("action.cancel", "取消订单")}
               </ActionButton>
-            )}
+            ) : null}
             {order.status === "OPEN" && (
               <ActionButton
                 tone="cyan"
@@ -298,22 +307,40 @@ function OrderDetailInner() {
                 title: t("order.op", "操作"),
                 render: (_, row) =>
                   ["PENDING_CONFIRM", "BIDDING", "OPEN"].includes(order.status) ? (
-                    <ActionButton
-                      tone="primary"
-                      onClick={async () => {
-                        const res = await apiFetch(`/api/orders/${id}`, {
-                          method: "POST",
-                          body: JSON.stringify({ action: "confirm_bid", bidId: row.id }),
-                        });
-                        if (!res.ok) message.error(res.message || t("order.bid_fail", "确认失败"));
-                        else {
-                          message.success(t("order.bid_ok", "已确认，订单进入待执行"));
-                          load();
-                        }
-                      }}
-                    >
-                      {t("order.accept_bid", "同意该报价")}
-                    </ActionButton>
+                    <Space wrap>
+                      <ActionButton
+                        tone="primary"
+                        onClick={async () => {
+                          const res = await apiFetch(`/api/orders/${id}`, {
+                            method: "POST",
+                            body: JSON.stringify({ action: "confirm_bid", bidId: row.id }),
+                          });
+                          if (!res.ok) message.error(res.message || t("order.bid_fail", "确认失败"));
+                          else {
+                            message.success(t("order.bid_ok", "已确认，订单进入待执行"));
+                            load();
+                          }
+                        }}
+                      >
+                        {t("order.accept_bid", "同意该报价")}
+                      </ActionButton>
+                      <ActionButton
+                        tone="danger"
+                        onClick={async () => {
+                          const res = await apiFetch(`/api/orders/${id}`, {
+                            method: "POST",
+                            body: JSON.stringify({ action: "reject_bid", bidId: row.id }),
+                          });
+                          if (!res.ok) message.error(res.message || t("common.op_fail", "操作失败"));
+                          else {
+                            message.success(t("order.reject_bid_ok", "已拒绝该报价，订单继续匹配"));
+                            load();
+                          }
+                        }}
+                      >
+                        {t("order.reject_bid", "拒绝该报价")}
+                      </ActionButton>
+                    </Space>
                   ) : null,
               },
             ]}

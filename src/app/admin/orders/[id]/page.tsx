@@ -24,7 +24,7 @@ import { BackButton } from "@/components/BackButton";
 import { OrderProofPhotos } from "@/components/OrderProofPhotos";
 import { useI18n } from "@/components/I18nProvider";
 import { apiFetch, statusLabel, vehicleLabel } from "@/lib/client";
-import { canReleaseBeforePickup } from "@/lib/market-client";
+import { canHardCancelStatus, canReleaseBeforePickup } from "@/lib/market-client";
 import { formatVnd } from "@/lib/money";
 
 type Driver = { id: string; name: string; phone: string; status: string; vehicleType: string; plateNumber?: string };
@@ -191,18 +191,22 @@ export default function AdminOrderDetailPage() {
           <Button type="primary" icon={<CopyOutlined />} onClick={copyNotify}>
             {t("action.copy_notify", "复制通知消息")}
           </Button>
-          {canReleaseBeforePickup(order) ? (
+          <Button href={`/admin/orders/new?from=${order.id}`}>{t("action.copy", "复制新建")}</Button>
+          {canHardCancelStatus(order.status) || canReleaseBeforePickup(order) ? (
             <Button
               danger
               loading={loading}
               onClick={() => {
                 let reason = "";
+                const release = canReleaseBeforePickup(order);
                 Modal.confirm({
-                  title: t("admin.release_title", "退回匹配大厅？"),
+                  title: release ? t("admin.release_title", "退回匹配大厅？") : t("order.cancel_title", "确认取消该订单？"),
                   content: (
                     <div>
                       <Typography.Paragraph type="secondary">
-                        {t("admin.release_body", "仅未提货前可操作。清除当前承运方，订单重新进入匹配；客户无需建新单。")}
+                        {release
+                          ? t("admin.release_body", "尚未点「前往提货」时可操作。清除当前承运方，订单重新进入匹配；客户无需建新单。")
+                          : t("admin.cancel_body", "匹配早期订单将标记为已取消（终态）。")}
                       </Typography.Paragraph>
                       <Input.TextArea
                         rows={3}
@@ -213,16 +217,16 @@ export default function AdminOrderDetailPage() {
                       />
                     </div>
                   ),
-                  okText: t("admin.release_ok", "确认退回"),
+                  okText: release ? t("admin.release_ok", "确认退回") : t("order.cancel_ok", "确认取消"),
                   okButtonProps: { danger: true },
                   onOk: async () => {
-                    const ok = await patch("release", { reason: reason.trim() || undefined });
+                    const ok = await patch(release ? "release" : "cancel", { reason: reason.trim() || undefined });
                     if (!ok) return Promise.reject();
                   },
                 });
               }}
             >
-              {t("admin.release", "退回匹配")}
+              {canReleaseBeforePickup(order) ? t("admin.release", "退回匹配") : t("action.cancel", "取消订单")}
             </Button>
           ) : null}
           {order.status === "MATCHED" && (

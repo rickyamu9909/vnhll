@@ -47,14 +47,14 @@ function AdminNewOrderPage() {
     (async () => {
       const detail = await apiFetch<HistoryOrder & { customer?: { id: string } }>(`/api/admin/orders/${from}`);
       if (!detail.ok || !detail.data) return message.error(detail.message || "读取历史订单失败");
-      const values = orderToFormValues(detail.data);
+      const values = orderToFormValues(detail.data, { omitSchedule: true });
       form.setFieldsValue({
         ...values,
         customerId: detail.data.customerId || detail.data.customer?.id,
-        pickupAt: values.pickupAt ? dayjs(values.pickupAt) : undefined,
-        etaAt: values.etaAt ? dayjs(values.etaAt) : undefined,
+        pickupAt: undefined,
+        etaAt: undefined,
       });
-      setPastPickup(pickupIsPast(detail.data.pickupAt));
+      setPastPickup(false);
     })();
   }, [from, form]);
 

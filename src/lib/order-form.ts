@@ -23,7 +23,13 @@ export type OrderFormSource = {
   customerBidVnd?: string | number | null;
   abnormalNote?: string | null;
   etaAt?: string | null;
+  cargoName?: string | null;
   cargoItems?: Array<{ lengthCm: number; widthCm: number; heightCm: number; quantity: number }>;
+};
+
+export type OrderFormOptions = {
+  /** 复制新建时不带接货/预计送达时间 */
+  omitSchedule?: boolean;
 };
 
 export type SavedAddressInput = {
@@ -34,7 +40,7 @@ export type SavedAddressInput = {
   phone: string;
 };
 
-export function orderToFormValues(order: OrderFormSource) {
+export function orderToFormValues(order: OrderFormSource, opts?: OrderFormOptions) {
   const price = order.targetPriceVnd || order.customerBidVnd;
   return {
     originProvince: order.originProvince || undefined,
@@ -47,6 +53,7 @@ export function orderToFormValues(order: OrderFormSource) {
     destAddress: order.destAddress || order.deliveryAddress || "",
     destContact: order.deliveryContact || "",
     destPhone: order.deliveryPhone || "",
+    cargoName: order.cargoName || undefined,
     cargoType: order.cargoType || "GENERAL",
     packaging: order.packaging || "CARTON",
     weightTons: order.weightTons || (order.cargoWeightKg ? order.cargoWeightKg / 1000 : undefined),
@@ -63,8 +70,8 @@ export function orderToFormValues(order: OrderFormSource) {
           quantity: item.quantity,
         }))
       : [{ quantity: 1 }],
-    pickupAt: order.pickupAt,
-    etaAt: order.etaAt,
+    pickupAt: opts?.omitSchedule ? undefined : order.pickupAt,
+    etaAt: opts?.omitSchedule ? undefined : order.etaAt,
   };
 }
 

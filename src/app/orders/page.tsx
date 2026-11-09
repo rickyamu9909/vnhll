@@ -10,12 +10,12 @@ import { orderColumns } from "@/components/OrderListBits";
 import { QueryFields } from "@/components/QueryFields";
 import { useI18n } from "@/components/I18nProvider";
 import { apiFetch, pathLabel, statusLabel } from "@/lib/client";
+import { canCustomerCancel } from "@/lib/market-client";
 import { orderMatches, orderQueryFields, type OrderListRow } from "@/lib/order-view";
 import { formatVnd } from "@/lib/money";
 
 const PAGE_SIZES = [15, 25, 50, 100, 500];
 const EDITABLE = new Set(["PENDING_REVIEW", "REJECTED", "OPEN", "FAILED"]);
-const CANCELABLE = new Set(["PENDING_REVIEW", "BIDDING", "REJECTED", "OPEN", "PENDING_CONFIRM", "FAILED"]);
 
 const BUCKETS = [
   { key: "active", labelKey: "tab.active" },
@@ -62,8 +62,11 @@ export default function OrdersPage() {
   }, []);
 
   const cancelOrder = (id: string) => {
+    const row = rows.find((r) => r.id === id);
+    const release = row ? ["PENDING_EXECUTION", "MATCHED"].includes(row.status) : false;
     Modal.confirm({
-      title: t("order.cancel_title", "确认取消该订单？"),
+      title: release ? t("order.cancel_release_title", "取消履约并退回大厅？") : t("order.cancel_title", "确认取消该订单？"),
+      content: release ? t("order.cancel_release_body", "订单将重新进入匹配，无需重新建单。已点「前往提货」后不可取消。") : undefined,
       okText: t("order.cancel_ok", "确认取消"),
       okButtonProps: { danger: true },
       cancelText: t("action.cancel", "取消"),
@@ -76,7 +79,7 @@ export default function OrdersPage() {
           message.error(res.message || t("common.op_fail", "操作失败"));
           return;
         }
-        message.success(t("order.cancelled", "订单已取消"));
+        message.success(release ? t("order.cancel_release_ok", "已退回匹配大厅") : t("order.cancelled", "订单已取消"));
         load();
       },
     });
@@ -158,11 +161,14 @@ export default function OrdersPage() {
             fixed: "right",
             render: (_, r) => {
               const canEdit = EDITABLE.has(r.status);
-              const canCancel = CANCELABLE.has(r.status);
+              const canCancel = canCustomerCancel(r);
               return (
                 <Space size={6} wrap>
                   <ActionButton href={`/orders/${r.id}`} tone="primary">
                     {t("action.detail", "详情")}
+                  </ActionButton>
+                  <ActionButton href={`/orders/new?from=${r.id}`} tone="orange">
+                    {t("action.copy", "复制新建")}
                   </ActionButton>
                   <ActionButton href={`/orders/${r.id}/track`} tone="cyan">
                     {t("action.track", "轨迹")}
@@ -185,7 +191,9 @@ export default function OrdersPage() {
                   )}
                   {canCancel ? (
                     <ActionButton tone="danger" onClick={() => cancelOrder(r.id)}>
-                      {t("action.cancel", "取消")}
+                      {["PENDING_EXECUTION", "MATCHED"].includes(r.status)
+                        ? t("order.cancel_release", "取消履约")
+                        : t("action.cancel", "取消")}
                     </ActionButton>
                   ) : null}
                 </Space>
