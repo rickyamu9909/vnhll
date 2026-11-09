@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Alert, Button, Card, Descriptions, Form, Input, InputNumber, Modal, Select, Space, Typography, message } from "antd";
+import { Alert, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Typography, message } from "antd";
 import { DriverShell } from "@/components/DriverShell";
 import { BackButton } from "@/components/BackButton";
 import { MultiPhotoPicker } from "@/components/MultiPhotoPicker";
@@ -250,23 +250,31 @@ export default function DriverOrderDetail() {
       ) : null}
       {order.myBidPriceVnd ? <Alert type="success" showIcon style={{ marginBottom: 12 }} message={t("driver.bid_banner", "本单已进入「我的订单 · 已报价」，不会再出现在货源大厅。")} /> : null}
       <Card size="small" styles={{ body: { padding: 12 } }}>
-        <Descriptions column={{ xs: 1, sm: 2 }} bordered size="small" className="order-info-grid" style={{ marginBottom: 12 }}>
-          <Descriptions.Item label={t("order.status", "状态")}>
-            {order.myBidPriceVnd && order.status === "OPEN" ? t("order.quoted", "已报价") : statusLabel(order.status, t)}
-            {order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : ""}
-          </Descriptions.Item>
-          <Descriptions.Item label={t("order.path", "路径")}>
-            {pathLabel(order.matchPath, t)}
-            {order.matchPath === "C" ? t("driver.path_c_note", "（客户选择司机已发布的空车运力成交）") : ""}
-          </Descriptions.Item>
-          <Descriptions.Item label={t("order.platform_price", "平台价")}>
-            {order.targetPriceVnd ? `${formatVnd(order.targetPriceVnd)} VND` : t("order.hidden_inquiry", "不显示 / 询价")}
-          </Descriptions.Item>
-          <Descriptions.Item label={t("order.deal", "成交价")}>{order.dealPriceVnd ? formatVnd(order.dealPriceVnd) : "-"}</Descriptions.Item>
-          <Descriptions.Item label={t("order.fee", "佣金")}>{order.platformFeeVnd ? formatVnd(order.platformFeeVnd) : "-"}</Descriptions.Item>
-          <Descriptions.Item label={t("order.income", "到手价")}>{order.driverIncomeVnd ? formatVnd(order.driverIncomeVnd) : "-"}</Descriptions.Item>
-        </Descriptions>
-        <OrderInfoGrid order={order} showStatus={false} />
+        <OrderInfoGrid
+          order={order}
+          showStatus={false}
+          headItems={[
+            {
+              label: t("order.status", "状态"),
+              children:
+                (order.myBidPriceVnd && order.status === "OPEN" ? t("order.quoted", "已报价") : statusLabel(order.status, t)) +
+                (order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : ""),
+            },
+            {
+              label: t("order.path", "路径"),
+              children:
+                pathLabel(order.matchPath, t) +
+                (order.matchPath === "C" ? t("driver.path_c_note", "（客户选择司机已发布的空车运力成交）") : ""),
+            },
+            {
+              label: t("order.platform_price", "平台价"),
+              children: order.targetPriceVnd ? `${formatVnd(order.targetPriceVnd)} VND` : t("order.hidden_inquiry", "不显示 / 询价"),
+            },
+            { label: t("order.deal", "成交价"), children: order.dealPriceVnd ? formatVnd(order.dealPriceVnd) : "-" },
+            { label: t("order.fee", "佣金"), children: order.platformFeeVnd ? formatVnd(order.platformFeeVnd) : "-" },
+            { label: t("order.income", "到手价"), children: order.driverIncomeVnd ? formatVnd(order.driverIncomeVnd) : "-" },
+          ]}
+        />
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
         {order.myBidPriceVnd ? (
           <Alert

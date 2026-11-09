@@ -57,16 +57,43 @@ a {
   background: #e8eef6;
 }
 
-/* 订单详情 2 列紧凑排版（宽屏约 4 宫格） */
+/* 订单详情：标签窄、内容宽，超长省略（对齐建单页紧凑感） */
+.order-info-grid.ant-descriptions-bordered .ant-descriptions-view > table {
+  table-layout: fixed;
+  width: 100%;
+}
 .order-info-grid.ant-descriptions-bordered .ant-descriptions-item-label,
 .order-info-grid.ant-descriptions-bordered .ant-descriptions-item-content {
-  padding: 8px 10px;
+  padding: 6px 8px;
   font-size: 13px;
+  vertical-align: middle;
 }
-.order-info-grid .ant-descriptions-item-label {
-  width: 28%;
-  max-width: 120px;
+.order-info-grid.ant-descriptions-bordered .ant-descriptions-item-label {
+  width: 72px !important;
+  min-width: 72px !important;
+  max-width: 88px !important;
   white-space: nowrap;
+  color: #64748b;
+  background: #f8fafc;
+}
+.order-info-grid.ant-descriptions-bordered .ant-descriptions-item-content {
+  width: auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.order-info-grid .order-info-cell {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  line-height: 1.4;
+}
+@media (max-width: 575px) {
+  .order-info-grid.ant-descriptions-bordered .ant-descriptions-item-label {
+    width: 96px !important;
+    max-width: 96px !important;
+  }
 }
 
 @media (max-width: 991px) {

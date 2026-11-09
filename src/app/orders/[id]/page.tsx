@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
-import { Alert, Card, Descriptions, Modal, Space, Steps, Table, Tag, Typography, message } from "antd";
+import { Alert, Card, Modal, Space, Steps, Table, Typography, message } from "antd";
 import dayjs from "dayjs";
 import { ActionButton } from "@/components/ActionButton";
 import { CustomerShell } from "@/components/CustomerShell";
@@ -256,38 +256,44 @@ function OrderDetailInner() {
           </Space>
         }
       >
-        <Descriptions column={{ xs: 1, sm: 2 }} bordered size="small" className="order-info-grid" style={{ marginBottom: 12 }}>
-          <Descriptions.Item label={t("order.status", "状态")}>
-            <Tag>{statusLabel(order.status, t)}</Tag>
-          </Descriptions.Item>
-          <Descriptions.Item label={t("order.match_path", "匹配路径")}>
-            {order.matchPath === "A"
-              ? t("order.path_a", "出价接单")
-              : order.matchPath === "B"
-                ? t("order.path_b", "询价报价")
-                : order.matchPath === "C"
-                  ? t("order.path_c_hint", "运力匹配（选择司机已发布的空车运力）")
-                  : order.matchPath || "-"}
-          </Descriptions.Item>
-          <Descriptions.Item label={t("order.customer_bid", "您的出价")}>
-            {order.targetPriceVnd || order.customerBidVnd ? `${formatVnd(order.targetPriceVnd || order.customerBidVnd)} VND` : t("order.no_bid", "未出价（询价）")}
-          </Descriptions.Item>
-          <Descriptions.Item label={t("order.deal", "成交价")}>
-            {order.dealPriceVnd ? `${formatVnd(order.dealPriceVnd)} VND` : "-"}
-          </Descriptions.Item>
-          {order.driverName ? (
-            <Descriptions.Item label={t("order.driver_name", "司机姓名")}>{order.driverName}</Descriptions.Item>
-          ) : null}
-          {order.driverName ? (
-            <Descriptions.Item label={t("order.plate", "车牌号")}>{order.plateNumber || "-"}</Descriptions.Item>
-          ) : null}
-          {order.rejectReason ? (
-            <Descriptions.Item label={t("order.reject_reason", "拒绝原因")} span={2}>
-              <Typography.Text type="danger">{order.rejectReason}</Typography.Text>
-            </Descriptions.Item>
-          ) : null}
-        </Descriptions>
-        <OrderInfoGrid order={order} showStatus={false} />
+        <OrderInfoGrid
+          order={order}
+          showStatus={false}
+          headItems={[
+            { label: t("order.status", "状态"), children: statusLabel(order.status, t) },
+            {
+              label: t("order.match_path", "匹配路径"),
+              children:
+                order.matchPath === "A"
+                  ? t("order.path_a", "出价接单")
+                  : order.matchPath === "B"
+                    ? t("order.path_b", "询价报价")
+                    : order.matchPath === "C"
+                      ? t("order.path_c_hint", "运力匹配（选择司机已发布的空车运力）")
+                      : order.matchPath || "-",
+            },
+            {
+              label: t("order.customer_bid", "您的出价"),
+              children:
+                order.targetPriceVnd || order.customerBidVnd
+                  ? `${formatVnd(order.targetPriceVnd || order.customerBidVnd)} VND`
+                  : t("order.no_bid", "未出价（询价）"),
+            },
+            {
+              label: t("order.deal", "成交价"),
+              children: order.dealPriceVnd ? `${formatVnd(order.dealPriceVnd)} VND` : "-",
+            },
+            ...(order.driverName
+              ? [
+                  { label: t("order.driver_name", "司机姓名"), children: order.driverName },
+                  { label: t("order.plate", "车牌号"), children: order.plateNumber || "-" },
+                ]
+              : []),
+            ...(order.rejectReason
+              ? [{ label: t("order.reject_reason", "拒绝原因"), children: order.rejectReason }]
+              : []),
+          ]}
+        />
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
         {order.carrierBids && order.carrierBids.length > 0 ? (
           <Table

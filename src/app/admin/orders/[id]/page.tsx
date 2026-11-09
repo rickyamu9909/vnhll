@@ -5,14 +5,12 @@ import { useParams } from "next/navigation";
 import {
   Button,
   Card,
-  Descriptions,
   Form,
   Input,
   InputNumber,
   Select,
   Space,
   Table,
-  Tag,
   Typography,
   message,
   Modal,
@@ -249,33 +247,28 @@ export default function AdminOrderDetailPage() {
       </div>
 
       <Card title="订单信息" size="small" style={{ marginBottom: 16 }} styles={{ body: { padding: 12 } }}>
-        <Descriptions column={{ xs: 1, sm: 2 }} bordered size="small" className="order-info-grid" style={{ marginBottom: 12 }}>
-          <Descriptions.Item label="状态">
-            <Tag>{statusLabel(order.status, t)}</Tag>
-          </Descriptions.Item>
-          <Descriptions.Item label="客户">
-            {order.customer?.company?.companyName || order.customer?.displayName || order.customer?.username}
-          </Descriptions.Item>
-          <Descriptions.Item label="企业出价">{formatVnd(order.customerBidVnd)} VND</Descriptions.Item>
-          <Descriptions.Item label="成交价">{order.dealPriceVnd ? `${formatVnd(order.dealPriceVnd)} VND` : "-"}</Descriptions.Item>
-          <Descriptions.Item label="平台佣金(15%)">
-            {order.platformFeeVnd ? `${formatVnd(order.platformFeeVnd)} VND` : "-"}
-          </Descriptions.Item>
-          <Descriptions.Item label="司机实得">
-            {order.driverIncomeVnd ? `${formatVnd(order.driverIncomeVnd)} VND` : "-"}
-          </Descriptions.Item>
-          <Descriptions.Item label="成交司机" span={2}>
-            {order.matchedDriver
-              ? `${order.matchedDriver.name} / ${order.matchedDriver.plateNumber || "-"} / ${order.matchedDriver.phone}`
-              : "-"}
-          </Descriptions.Item>
-          {order.rejectReason ? (
-            <Descriptions.Item label="拒绝原因" span={2}>
-              {order.rejectReason}
-            </Descriptions.Item>
-          ) : null}
-        </Descriptions>
-        <OrderInfoGrid order={order} showStatus={false} />
+        <OrderInfoGrid
+          order={order}
+          showStatus={false}
+          headItems={[
+            { label: "状态", children: statusLabel(order.status, t) },
+            {
+              label: "客户",
+              children: order.customer?.company?.companyName || order.customer?.displayName || order.customer?.username || "-",
+            },
+            { label: "企业出价", children: `${formatVnd(order.customerBidVnd)} VND` },
+            { label: "成交价", children: order.dealPriceVnd ? `${formatVnd(order.dealPriceVnd)} VND` : "-" },
+            { label: "平台佣金(15%)", children: order.platformFeeVnd ? `${formatVnd(order.platformFeeVnd)} VND` : "-" },
+            { label: "司机实得", children: order.driverIncomeVnd ? `${formatVnd(order.driverIncomeVnd)} VND` : "-" },
+            {
+              label: "成交司机",
+              children: order.matchedDriver
+                ? `${order.matchedDriver.name} / ${order.matchedDriver.plateNumber || "-"} / ${order.matchedDriver.phone}`
+                : "-",
+            },
+            ...(order.rejectReason ? [{ label: "拒绝原因", children: order.rejectReason }] : []),
+          ]}
+        />
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
       </Card>
 

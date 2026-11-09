@@ -1,6 +1,7 @@
 "use client";
 
 import { Descriptions } from "antd";
+import type { ReactNode } from "react";
 import dayjs from "dayjs";
 import { useI18n } from "@/components/I18nProvider";
 import { statusLabel, vehicleLabel } from "@/lib/client";
@@ -16,6 +17,8 @@ export type OrderInfoGridData = {
   deliveryContact?: string | null;
   deliveryPhone?: string | null;
   pickupNote?: string | null;
+  /** 暂无独立字段时显示 "-" */
+  deliveryNote?: string | null;
   cargoName?: string | null;
   pickupAt?: string | Date | null;
   etaAt?: string | Date | null;
@@ -44,15 +47,32 @@ function addr(address?: string | null, contact?: string | null, phone?: string |
   return [address, contact, phone].filter(Boolean).join(" / ") || "-";
 }
 
-/** 订单详情紧凑 2 列（宽屏约 4 宫格观感），避免单列过松 */
+function Cell({ children, title }: { children: ReactNode; title?: string }) {
+  const text = children == null || children === "" ? "-" : children;
+  const tip = title ?? (typeof text === "string" || typeof text === "number" ? String(text) : undefined);
+  return (
+    <span className="order-info-cell" title={tip}>
+      {text}
+    </span>
+  );
+}
+
+/**
+ * 详情排版：
+ * - 起运 + 接货备注：一行 2 宫格
+ * - 目的 + 送货备注：一行 2 宫格
+ * - 其余字段：一行 4 宫格
+ * 标签窄、内容宽，超长省略。
+ */
 export function OrderInfoGrid({
   order,
   showStatus = true,
-  showRoute = true,
+  headItems,
 }: {
   order: OrderInfoGridData;
   showStatus?: boolean;
-  showRoute?: boolean;
+  /** 插在地址行之前的业务字段（状态/价格等），每项占 1/4 */
+  headItems?: Array<{ label: ReactNode; children: ReactNode }>;
 }) {
   const { t } = useI18n();
   const weight =
@@ -61,73 +81,74 @@ export function OrderInfoGrid({
       : order.cargoWeightKg != null
         ? Number((order.cargoWeightKg / 1000).toFixed(3))
         : null;
-  const cols = { xs: 1, sm: 2 } as const;
 
   return (
-    <Descriptions column={cols} bordered size="small" className="order-info-grid">
+    <Descriptions
+      bordered
+      size="small"
+      className="order-info-grid"
+      column={{ xs: 1, sm: 2, md: 4 }}
+    >
+      {(headItems || []).map((item, idx) => (
+        <Descriptions.Item key={`h-${idx}`} label={item.label} span={1}>
+          <Cell>{item.children}</Cell>
+        </Descriptions.Item>
+      ))}
+
       {showStatus ? (
         <Descriptions.Item label={t("order.status", "状态")} span={1}>
-          {order.status ? statusLabel(order.status, t) : "-"}
-          {order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : ""}
+          <Cell>
+            {order.status ? statusLabel(order.status, t) : "-"}
+            {order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : ""}
+          </Cell>
         </Descriptions.Item>
       ) : null}
-      {showStatus ? (
-        <Descriptions.Item label={t("form.vehicle", "车型")} span={1}>
-          {order.vehicleType ? vehicleLabel(order.vehicleType, t) : "-"}
-        </Descriptions.Item>
-      ) : null}
-      {showRoute ? (
-        <Descriptions.Item label={t("form.section_origin", "起运")} span={cols}>
-          {addr(order.pickupAddress, order.pickupContact, order.pickupPhone)}
-        </Descriptions.Item>
-      ) : null}
-      {showRoute ? (
-        <Descriptions.Item label={t("form.section_dest", "目的")} span={cols}>
-          {addr(order.deliveryAddress, order.deliveryContact, order.deliveryPhone)}
-        </Descriptions.Item>
-      ) : null}
-      {order.pickupNote ? (
-        <Descriptions.Item label={t("form.note", "备注")} span={cols}>
-          {order.pickupNote}
-        </Descriptions.Item>
-      ) : null}
+
+      <Descriptions.Item label={t("form.section_origin", "起运地")} span={2}>
+        <Cell>{addr(order.pickupAddress, order.pickupContact, order.pickupPhone)}</Cell>
+      </Descriptions.Item>
+      <Descriptions.Item label={t("order.pickup_note", "接货备注")} span={2}>
+        <Cell>{order.pickupNote || "-"}</Cell>
+      </Descriptions.Item>
+
+      <Descriptions.Item label={t("form.section_dest", "目的地")} span={2}>
+        <Cell>{addr(order.deliveryAddress, order.deliveryContact, order.deliveryPhone)}</Cell>
+      </Descriptions.Item>
+      <Descriptions.Item label={t("order.delivery_note", "送货备注")} span={2}>
+        <Cell>{order.deliveryNote || "-"}</Cell>
+      </Descriptions.Item>
+
       <Descriptions.Item label={t("form.cargo_name", "货物名称")} span={1}>
-        {order.cargoName || "-"}
-      </Descriptions.Item>
-      {showStatus ? (
-        <Descriptions.Item label={t("form.weight", "重量(吨)")} span={1}>
-          {weight ?? "-"}
-        </Descriptions.Item>
-      ) : (
-        <Descriptions.Item label={t("form.vehicle", "车型")} span={1}>
-          {order.vehicleType ? vehicleLabel(order.vehicleType, t) : "-"}
-        </Descriptions.Item>
-      )}
-      <Descriptions.Item label={t("form.pickup_at", "接货时间")} span={1}>
-        {fmtTime(order.pickupAt)}
-      </Descriptions.Item>
-      <Descriptions.Item label={t("form.eta", "预计送达")} span={1}>
-        {fmtTime(order.etaAt)}
+        <Cell>{order.cargoName || "-"}</Cell>
       </Descriptions.Item>
       <Descriptions.Item label={t("form.type", "类型")} span={1}>
-        {order.cargoType ? t(`form.cargo.${order.cargoType}`, order.cargoType) : "-"}
+        <Cell>{order.cargoType ? t(`form.cargo.${order.cargoType}`, order.cargoType) : "-"}</Cell>
       </Descriptions.Item>
       <Descriptions.Item label={t("form.pack", "包装")} span={1}>
-        {order.packaging ? t(`form.pack.${order.packaging}`, order.packaging) : "-"}
+        <Cell>{order.packaging ? t(`form.pack.${order.packaging}`, order.packaging) : "-"}</Cell>
       </Descriptions.Item>
-      {!showStatus ? (
-        <Descriptions.Item label={t("form.weight", "重量(吨)")} span={1}>
-          {weight ?? "-"}
-        </Descriptions.Item>
-      ) : null}
+      <Descriptions.Item label={t("form.weight", "重量(吨)")} span={1}>
+        <Cell>{weight ?? "-"}</Cell>
+      </Descriptions.Item>
+
+      <Descriptions.Item label={t("form.vehicle", "车型")} span={1}>
+        <Cell>{order.vehicleType ? vehicleLabel(order.vehicleType, t) : "-"}</Cell>
+      </Descriptions.Item>
       <Descriptions.Item label={t("form.volume", "总体积(m³)")} span={1}>
-        {order.cargoVolumeM3 != null ? order.cargoVolumeM3 : "-"}
+        <Cell>{order.cargoVolumeM3 != null ? order.cargoVolumeM3 : "-"}</Cell>
       </Descriptions.Item>
-      <Descriptions.Item label={t("form.dims", "长×宽×高×数量")} span={showStatus ? 1 : 2}>
-        {dimsText(order.cargoItems)}
+      <Descriptions.Item label={t("form.pickup_at", "接货时间")} span={1}>
+        <Cell>{fmtTime(order.pickupAt)}</Cell>
       </Descriptions.Item>
-      <Descriptions.Item label={t("form.size_note", "尺寸备注")} span={cols}>
-        {order.abnormalNote || "-"}
+      <Descriptions.Item label={t("form.eta", "预计送达")} span={1}>
+        <Cell>{fmtTime(order.etaAt)}</Cell>
+      </Descriptions.Item>
+
+      <Descriptions.Item label={t("form.dims", "长×宽×高×数量")} span={2}>
+        <Cell>{dimsText(order.cargoItems)}</Cell>
+      </Descriptions.Item>
+      <Descriptions.Item label={t("form.size_note", "尺寸备注")} span={2}>
+        <Cell>{order.abnormalNote || "-"}</Cell>
       </Descriptions.Item>
     </Descriptions>
   );
