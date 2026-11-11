@@ -1,8 +1,8 @@
 import { NextRequest } from "next/server";
-import { MatchPath } from "@prisma/client";
 import { getSession, requireCarrier } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { jsonFail, jsonOk } from "@/lib/api";
+import { stripCarrierSubPrices } from "@/lib/carrier-access";
 import { serializeMoney, toBigIntMoney } from "@/lib/money";
 import { acceptPathA, advanceOrder, assignSub, cancelDriverStage, placeBid, releaseAcceptedOrder, setDriverStage, sweepDeadlines } from "@/lib/market";
 
@@ -21,21 +21,14 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
     },
   });
   if (!order) return jsonFail("订单不存在", 404);
+  if (user!.role === "CARRIER_SUB" && order.assignedToUserId !== user!.id) {
+    return jsonFail("只能查看分配给自己的任务", 403);
+  }
   const view = serializeMoney(order as unknown as Record<string, unknown>);
   const mine = order.carrierBids.find((bid) => bid.bidderUserId === user!.id);
   view.myBidPriceVnd = mine ? mine.priceVnd.toString() : null;
   view.carrierBids = order.carrierBids.map((b) => ({ ...b, priceVnd: b.priceVnd.toString() }));
-  if (user!.role === "CARRIER_SUB") {
-    delete view.platformFeeVnd;
-    delete view.driverIncomeVnd;
-    delete view.commissionBps;
-    if (order.matchPath === MatchPath.A) {
-      delete view.targetPriceVnd;
-      delete view.customerBidVnd;
-      delete view.dealPriceVnd;
-    }
-  }
-  return jsonOk(view);
+  return jsonOk(user!.role === "CARRIER_SUB" ? stripCarrierSubPrices(view) : view);
 }
 
 export async function POST(req: NextRequest, { params }: Ctx) {

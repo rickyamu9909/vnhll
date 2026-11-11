@@ -451,7 +451,7 @@ export async function acceptPathA(orderId: string, userId: string) {
 export async function placeBid(orderId: string, userId: string, priceVnd: bigint) {
   await sweepDeadlines();
   const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user || (user.role !== "CARRIER_MAIN" && user.role !== "CARRIER_SUB")) throw new Error("无权报价");
+  if (!user || user.role !== "CARRIER_MAIN") throw new Error("仅主账号可报价，子账号只能执行被分配的任务");
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order || order.matchPath !== MatchPath.B) throw new Error("当前订单不可报价");
   if (order.status !== OrderStatus.OPEN && order.status !== OrderStatus.BIDDING) throw new Error("当前订单不可报价");
@@ -1011,7 +1011,7 @@ function capacityFields(body: Record<string, unknown>) {
 
 export async function createCapacity(publisherUserId: string, body: Record<string, unknown>) {
   const user = await prisma.user.findUnique({ where: { id: publisherUserId } });
-  if (!user || (user.role !== "CARRIER_MAIN" && user.role !== "CARRIER_SUB")) throw new Error("无权发布运力");
+  if (!user || user.role !== "CARRIER_MAIN") throw new Error("仅主账号可发布运力，子账号只能执行被分配的任务");
   const row = await prisma.capacity.create({ data: { publisherUserId, ...capacityFields(body) } });
   await logOp(publisherUserId, "CAPACITY_CREATE", "capacity", row.id);
   void locateAndSuggestCapacity(row.id).catch((error) => console.error("suggest-capacity", error));

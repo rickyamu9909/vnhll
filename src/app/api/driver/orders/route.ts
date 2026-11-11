@@ -3,26 +3,10 @@ import { MatchPath, OrderStatus, Prisma } from "@prisma/client";
 import { getSession, requireCarrier } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { jsonFail, jsonOk } from "@/lib/api";
+import { stripCarrierSubPrices } from "@/lib/carrier-access";
 import { serializeMoney } from "@/lib/money";
 import { sweepDeadlines } from "@/lib/market";
 import { scoreRouteFit } from "@/lib/route-score";
-
-function visiblePrice(role: string, path: MatchPath | null, order: Record<string, unknown>) {
-  if (role === "CARRIER_SUB" && path === MatchPath.A) {
-    delete order.targetPriceVnd;
-    delete order.customerBidVnd;
-    delete order.dealPriceVnd;
-    delete order.platformFeeVnd;
-    delete order.driverIncomeVnd;
-    delete order.commissionBps;
-  }
-  if (role === "CARRIER_SUB") {
-    delete order.platformFeeVnd;
-    delete order.driverIncomeVnd;
-    delete order.commissionBps;
-  }
-  return order;
-}
 
 export async function GET(req: NextRequest) {
   const user = await getSession();
@@ -30,16 +14,17 @@ export async function GET(req: NextRequest) {
   await sweepDeadlines();
   const scope = req.nextUrl.searchParams.get("scope");
   const dbUser = await prisma.user.findUnique({ where: { id: user!.id } });
+  const isSub = dbUser?.role === "CARRIER_SUB";
   const executing = [OrderStatus.PENDING_EXECUTION, OrderStatus.IN_TRANSIT, OrderStatus.MATCHED, OrderStatus.DELIVERED];
 
   let where: Prisma.OrderWhereInput;
-  if (scope === "tasks") {
+  if (scope === "tasks" || (isSub && (scope === "mine" || scope === "crew"))) {
+    // 子账号：只看分配给自己的任务
     where = {
-      status: { in: executing },
-      OR: [{ assignedToUserId: user!.id }, { assignedToUserId: null, acceptedByUserId: user!.id }],
+      assignedToUserId: user!.id,
+      ...(scope === "tasks" || scope === "crew" ? { status: { in: executing } } : {}),
     };
   } else if (scope === "mine") {
-    // 接单/被分配 + 自己报过价的单，都进「我的订单」
     where = {
       OR: [
         { acceptedByUserId: user!.id },
@@ -48,7 +33,8 @@ export async function GET(req: NextRequest) {
       ],
     };
   } else {
-    // 货源大厅：未成交；自己已报价的询价单不再出现在大厅
+    // 货源大厅：子账号不可见
+    if (isSub) return jsonOk([]);
     where = {
       status: { in: [OrderStatus.OPEN, OrderStatus.BIDDING] },
       matchPath: { in: [MatchPath.A, MatchPath.B] },
@@ -60,12 +46,12 @@ export async function GET(req: NextRequest) {
     prisma.order.findMany({
       where,
       include: {
-        carrierBids: dbUser?.role === "CARRIER_SUB" ? { where: { bidderUserId: user!.id } } : true,
+        carrierBids: isSub ? { where: { bidderUserId: user!.id } } : true,
       },
       orderBy: { createdAt: "desc" },
-      take: scope === "mine" || scope === "tasks" ? 200 : 80,
+      take: scope === "mine" || scope === "tasks" || scope === "crew" ? 200 : 80,
     }),
-    !scope ? prisma.capacity.findMany({ where: { publisherUserId: user!.id, status: "OPEN" }, take: 20 }) : Promise.resolve([]),
+    !scope && !isSub ? prisma.capacity.findMany({ where: { publisherUserId: user!.id, status: "OPEN" }, take: 20 }) : Promise.resolve([]),
   ]);
 
   return jsonOk(
@@ -99,7 +85,7 @@ export async function GET(req: NextRequest) {
         view.bestScore = best?.score ?? 0;
         view.scoreReason = best?.reason ?? null;
       }
-      return visiblePrice(user!.role, o.matchPath, view);
+      return isSub ? stripCarrierSubPrices(view) : view;
     })
   );
 }

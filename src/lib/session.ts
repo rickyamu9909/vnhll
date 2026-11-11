@@ -13,6 +13,8 @@ export type SessionUser = {
   displayName?: string | null;
   locale?: string;
   phone?: string | null;
+  /** COMPANY | PERSONAL | SUB | null */
+  carrierKind?: string | null;
 };
 
 function getSecret() {
@@ -30,6 +32,7 @@ export async function signToken(user: SessionUser) {
     displayName: user.displayName,
     locale: user.locale,
     phone: user.phone,
+    carrierKind: user.carrierKind ?? null,
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -48,6 +51,7 @@ export async function verifyToken(token: string): Promise<SessionUser | null> {
       displayName: (payload.displayName as string) || null,
       locale: (payload.locale as string) || "zh",
       phone: (payload.phone as string) || null,
+      carrierKind: (payload.carrierKind as string) || null,
     };
   } catch {
     return null;

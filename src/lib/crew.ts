@@ -3,7 +3,8 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { serializeMoney } from "@/lib/money";
 
-const HIDE_FROM_CREW = new Set([
+/** 子账号 / 跟踪链接均不可见的价格与敏感字段 */
+export const HIDE_PRICE_KEYS = [
   "targetPriceVnd",
   "dealPriceVnd",
   "platformFeeVnd",
@@ -12,6 +13,10 @@ const HIDE_FROM_CREW = new Set([
   "commissionBps",
   "carrierBids",
   "myBidPriceVnd",
+] as const;
+
+const HIDE_FROM_CREW = new Set<string>([
+  ...HIDE_PRICE_KEYS,
   "crewTrackToken",
   "adminNote",
   "rejectReason",

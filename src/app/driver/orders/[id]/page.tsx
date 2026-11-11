@@ -60,6 +60,8 @@ export default function DriverOrderDetail() {
   const { t } = useI18n();
   const [order, setOrder] = useState<Detail | null>(null);
   const [subs, setSubs] = useState<Array<{ id: string; displayName?: string; username: string }>>([]);
+  const [isSub, setIsSub] = useState(false);
+  const [canAssign, setCanAssign] = useState(false);
   const lastStageClick = useRef<{ key: string; at: number } | null>(null);
   const [photoModal, setPhotoModal] = useState<{ stage: PhotoStage; photos: string[] } | null>(null);
   const [submittingPhotos, setSubmittingPhotos] = useState(false);
@@ -74,8 +76,16 @@ export default function DriverOrderDetail() {
   useEffect(() => {
     load();
     (async () => {
-      const res = await apiFetch<{ subs: Array<{ id: string; displayName?: string; username: string }> }>("/api/driver/team");
-      if (res.ok) setSubs(res.data?.subs || []);
+      const me = await apiFetch<{ role?: string; carrierKind?: string | null }>("/api/auth/me");
+      if (!me.ok || !me.data) return;
+      const sub = me.data.role === "CARRIER_SUB";
+      setIsSub(sub);
+      const company = me.data.role === "CARRIER_MAIN" && me.data.carrierKind === "COMPANY";
+      setCanAssign(company);
+      if (company) {
+        const res = await apiFetch<{ subs: Array<{ id: string; displayName?: string; username: string }> }>("/api/driver/team");
+        if (res.ok) setSubs(res.data?.subs || []);
+      }
     })();
   }, [id]);
 
@@ -224,17 +234,25 @@ export default function DriverOrderDetail() {
   return (
     <DriverShell>
       <Space style={{ marginBottom: 16 }} wrap>
-        <BackButton href={order.myBidPriceVnd ? "/driver/orders" : "/driver"} />
+        <BackButton href={isSub ? "/driver/crew" : order.myBidPriceVnd ? "/driver/orders" : "/driver"} />
         <Typography.Title level={3} style={{ margin: 0 }}>
           {order.orderNo}
         </Typography.Title>
-        <Button onClick={() => void copyCrewLink()}>{t("crew.copy_link", "复制司机跟踪链接")}</Button>
+        {!isSub ? <Button onClick={() => void copyCrewLink()}>{t("crew.copy_link", "复制司机跟踪链接")}</Button> : null}
         {canReleaseBeforePickup(order) ? (
           <Button danger onClick={releaseOrder}>
             {t("driver.release", "取消履约（退回大厅）")}
           </Button>
         ) : null}
       </Space>
+      {isSub ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={t("driver.sub_no_price", "车队分配任务：本页不含价格，请按地址完成提货与送达。")}
+        />
+      ) : null}
       {canReleaseBeforePickup(order) ? (
         <Alert
           type="warning"
@@ -253,30 +271,39 @@ export default function DriverOrderDetail() {
         <OrderInfoGrid
           order={order}
           showStatus={false}
-          headItems={[
-            {
-              label: t("order.status", "状态"),
-              children:
-                (order.myBidPriceVnd && order.status === "OPEN" ? t("order.quoted", "已报价") : statusLabel(order.status, t)) +
-                (order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : ""),
-            },
-            {
-              label: t("order.path", "路径"),
-              children:
-                pathLabel(order.matchPath, t) +
-                (order.matchPath === "C" ? t("driver.path_c_note", "（客户选择司机已发布的空车运力成交）") : ""),
-            },
-            {
-              label: t("order.platform_price", "平台价"),
-              children: order.targetPriceVnd ? `${formatVnd(order.targetPriceVnd)} VND` : t("order.hidden_inquiry", "不显示 / 询价"),
-            },
-            { label: t("order.deal", "成交价"), children: order.dealPriceVnd ? formatVnd(order.dealPriceVnd) : "-" },
-            { label: t("order.fee", "佣金"), children: order.platformFeeVnd ? formatVnd(order.platformFeeVnd) : "-" },
-            { label: t("order.income", "到手价"), children: order.driverIncomeVnd ? formatVnd(order.driverIncomeVnd) : "-" },
-          ]}
+          headItems={
+            isSub
+              ? [
+                  {
+                    label: t("order.status", "状态"),
+                    children: statusLabel(order.status, t) + (order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : ""),
+                  },
+                ]
+              : [
+                  {
+                    label: t("order.status", "状态"),
+                    children:
+                      (order.myBidPriceVnd && order.status === "OPEN" ? t("order.quoted", "已报价") : statusLabel(order.status, t)) +
+                      (order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : ""),
+                  },
+                  {
+                    label: t("order.path", "路径"),
+                    children:
+                      pathLabel(order.matchPath, t) +
+                      (order.matchPath === "C" ? t("driver.path_c_note", "（客户选择司机已发布的空车运力成交）") : ""),
+                  },
+                  {
+                    label: t("order.platform_price", "平台价"),
+                    children: order.targetPriceVnd ? `${formatVnd(order.targetPriceVnd)} VND` : t("order.hidden_inquiry", "不显示 / 询价"),
+                  },
+                  { label: t("order.deal", "成交价"), children: order.dealPriceVnd ? formatVnd(order.dealPriceVnd) : "-" },
+                  { label: t("order.fee", "佣金"), children: order.platformFeeVnd ? formatVnd(order.platformFeeVnd) : "-" },
+                  { label: t("order.income", "到手价"), children: order.driverIncomeVnd ? formatVnd(order.driverIncomeVnd) : "-" },
+                ]
+          }
         />
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
-        {order.myBidPriceVnd ? (
+        {!isSub && order.myBidPriceVnd ? (
           <Alert
             style={{ marginTop: 16 }}
             type="info"
@@ -292,12 +319,12 @@ export default function DriverOrderDetail() {
           dest={{ destAddress: order.deliveryAddress, destLat: order.destLat, destLng: order.destLng }}
         />
         <Space style={{ marginTop: 16 }} wrap>
-          {order.status === "OPEN" && order.matchPath === "A" && order.targetPriceVnd ? (
+          {!isSub && order.status === "OPEN" && order.matchPath === "A" && order.targetPriceVnd ? (
             <Button type="primary" onClick={() => act("accept")}>
               {t("action.accept", "接单")}
             </Button>
           ) : null}
-          {(order.status === "OPEN" || order.status === "BIDDING") && order.matchPath === "B" ? (
+          {!isSub && (order.status === "OPEN" || order.status === "BIDDING") && order.matchPath === "B" ? (
             <Form
               key={order.myBidPriceVnd || "new"}
               layout="inline"
@@ -350,7 +377,7 @@ export default function DriverOrderDetail() {
             </div>
           ) : null}
         </Space>
-        {subs.length > 0 && (order.status === "PENDING_EXECUTION" || order.status === "IN_TRANSIT") ? (
+        {canAssign && subs.length > 0 && (order.status === "PENDING_EXECUTION" || order.status === "IN_TRANSIT") ? (
           <Form style={{ marginTop: 16 }} layout="inline" onFinish={(v) => act("assign", { subUserId: v.subUserId })}>
             <Form.Item name="subUserId" rules={[{ required: true }]}>
               <Select

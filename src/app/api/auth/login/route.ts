@@ -38,12 +38,20 @@ export async function POST(req: NextRequest) {
     displayName: user.displayName,
     locale: user.locale,
     phone: user.phone,
+    carrierKind: user.carrierKind,
   };
   const token = await signToken(session);
   await setAuthCookie(token);
 
+  const appMode = String(body.appMode || body.app || "").trim().toLowerCase() || null;
+  let redirectTo = "/driver";
+  if (user.role === "ADMIN") redirectTo = "/admin";
+  else if (user.role === "CUSTOMER") redirectTo = "/orders";
+  else if (user.role === "CARRIER_SUB" || appMode === "crew") redirectTo = "/driver/crew";
+
   return jsonOk({
     ...session,
-    redirectTo: user.role === "ADMIN" ? "/admin" : user.role === "CUSTOMER" ? "/orders" : "/driver",
+    appMode,
+    redirectTo,
   });
 }

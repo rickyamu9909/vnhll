@@ -30,8 +30,15 @@ export default function TeamPage() {
     );
   };
   useEffect(() => {
-    load();
-  }, []);
+    (async () => {
+      const me = await apiFetch<{ role?: string; carrierKind?: string | null }>("/api/auth/me");
+      if (me.data?.role === "CARRIER_SUB" || me.data?.carrierKind === "PERSONAL") {
+        message.error(t("team.main_only", "仅车队主账号可管理司机子账号"));
+        return;
+      }
+      void load();
+    })();
+  }, [t]);
   const shown = useMemo(
     () =>
       subs.filter(

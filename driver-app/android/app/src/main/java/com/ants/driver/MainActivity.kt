@@ -36,7 +36,7 @@ class MainActivity : Activity() {
         webView.settings.allowFileAccess = true
         webView.settings.allowContentAccess = true
         val agent = webView.settings.userAgentString
-        webView.settings.userAgentString = "$agent ANTSDriver/1.2"
+        webView.settings.userAgentString = "$agent ANTSDriver/1.3-${BuildConfig.APP_MODE}"
         webView.addJavascriptInterface(ShellBridge(this), "AntsBridge")
         webView.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(
@@ -74,7 +74,7 @@ class MainActivity : Activity() {
             }
         }
         if (savedInstanceState == null) {
-            webView.loadUrl("${Prefs.ORIGIN}/driver/login")
+            webView.loadUrl("${Prefs.ORIGIN}${Prefs.START_PATH}")
         }
         if (Prefs.armed(this)) beginReporting()
     }
@@ -160,13 +160,16 @@ class MainActivity : Activity() {
         private const val REQ_LOCATION = 21
         private const val REQ_BACKGROUND = 22
         private const val REQ_FILE = 23
-        private const val SHELL_JS = """
+        private val SHELL_JS: String
+            get() = """
             window.DriverShell = window.DriverShell || {
               isNative: true,
               platform: 'android',
+              appMode: '${BuildConfig.APP_MODE}',
               setStatus: function(text) { AntsBridge.setStatus(String(text || '')); },
               start: function() { AntsBridge.start(); }
             };
+            window.DriverShell.appMode = '${BuildConfig.APP_MODE}';
         """
     }
 }

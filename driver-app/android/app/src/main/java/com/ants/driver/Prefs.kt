@@ -4,6 +4,8 @@ import android.content.Context
 
 object Prefs {
     const val ORIGIN = "https://vnhll-production.up.railway.app"
+    val START_PATH: String
+        get() = if (BuildConfig.APP_MODE == "crew") "/driver/login?app=crew" else "/driver/login"
     private const val FILE = "ants-driver"
     private const val ARMED = "armed"
     private const val STATUS = "status"

@@ -10,7 +10,8 @@ import { formatVnd } from "@/lib/money";
 
 export function orderColumns(
   t: (key: string, fallback?: string) => string,
-  extra?: ColumnsType<OrderListRow>[number]
+  extra?: ColumnsType<OrderListRow>[number],
+  opts?: { hidePrice?: boolean }
 ): ColumnsType<OrderListRow> {
   const columns: ColumnsType<OrderListRow> = [
     { title: t("order.order_no", "订单号"), dataIndex: "orderNo", width: 170, fixed: "left" },
@@ -26,18 +27,20 @@ export function orderColumns(
     { title: t("order.cargo_name", "货物"), dataIndex: "cargoName", width: 140, render: (value) => value || "-" },
     { title: t("order.weight", "重量(吨)"), dataIndex: "weightTons", width: 90, render: (value) => value ?? "-" },
     { title: t("form.vehicle", "车型"), dataIndex: "vehicleType", width: 90, render: (value) => (value ? vehicleLabel(value, t) : "-") },
-    {
+  ];
+  if (!opts?.hidePrice) {
+    columns.push({
       title: t("order.price", "价格"),
       width: 130,
       render: (_, row) => formatVnd(row.dealPriceVnd || row.myBidPriceVnd || row.targetPriceVnd || row.customerBidVnd || ""),
-    },
-    {
-      title: t("form.pickup_at", "接货时间"),
-      dataIndex: "pickupAt",
-      width: 140,
-      render: (value) => (value ? dayjs(value).format("MM-DD HH:mm") : "-"),
-    },
-  ];
+    });
+  }
+  columns.push({
+    title: t("form.pickup_at", "接货时间"),
+    dataIndex: "pickupAt",
+    width: 140,
+    render: (value) => (value ? dayjs(value).format("MM-DD HH:mm") : "-"),
+  });
   if (extra) columns.push(extra);
   return columns;
 }
