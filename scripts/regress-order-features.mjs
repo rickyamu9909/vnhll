@@ -18,25 +18,28 @@ function read(rel) {
 const form = read("src/components/OrderFormFields.tsx");
 ok("新建单含货物名称字段", form.includes('name="cargoName"') && form.includes("form.cargo_name"));
 
-const cargoComp = read("src/components/CargoShipmentFields.tsx");
-ok("货物明细为独立 Descriptions（避免 Item 嵌套失效）", cargoComp.includes("<Descriptions") && !cargoComp.includes("return (\n    <>"));
-ok("货物明细含 10 项关键字段", ["form.cargo_name", "form.pickup_at", "form.eta", "form.type", "form.pack", "form.weight", "form.vehicle", "form.volume", "form.dims", "form.size_note"].every((k) => cargoComp.includes(k)));
+const cargoComp = read("src/components/OrderInfoGrid.tsx");
+ok("货物明细为独立 Descriptions（避免 Item 嵌套失效）", cargoComp.includes("<Descriptions") && cargoComp.includes("order-info-grid"));
+ok("货物明细含关键字段", ["form.cargo_name", "form.pickup_at", "form.eta", "form.type", "form.pack", "form.weight", "form.vehicle", "form.volume", "form.dims", "form.size_note"].every((k) => cargoComp.includes(k)));
 
 const driver = read("src/app/driver/orders/[id]/page.tsx");
-ok("司机详情使用 CargoShipmentFields", driver.includes("CargoShipmentFields"));
+ok("司机详情使用 OrderInfoGrid", driver.includes("OrderInfoGrid"));
 ok("司机详情取消履约按钮", driver.includes("canReleaseBeforePickup") && driver.includes("driver.release"));
 
+const driverList = read("src/app/driver/orders/page.tsx");
+ok("我的订单列表可分配司机", driverList.includes("driver.assign_driver") && driverList.includes('action: "assign"'));
+
 const crew = read("src/app/crew/[token]/page.tsx");
-ok("跟踪链接使用 CargoShipmentFields", crew.includes("CargoShipmentFields"));
+ok("跟踪链接使用 OrderInfoGrid", crew.includes("OrderInfoGrid"));
 
 const customer = read("src/app/orders/[id]/page.tsx");
-ok("客户详情货物明细", customer.includes("CargoShipmentFields"));
+ok("客户详情货物明细", customer.includes("OrderInfoGrid"));
 ok("客户复制新建", customer.includes("action.copy"));
 ok("客户取消订单", customer.includes("canCustomerCancel"));
 ok("客户拒绝单条报价", customer.includes("reject_bid") && customer.includes("order.reject_bid"));
 
 const admin = read("src/app/admin/orders/[id]/page.tsx");
-ok("管理端货物明细", admin.includes("CargoShipmentFields"));
+ok("管理端货物明细", admin.includes("OrderInfoGrid"));
 ok("管理端复制新建", admin.includes("action.copy") && admin.includes("/admin/orders/new?from="));
 ok("管理端取消/退回", admin.includes("canHardCancelStatus") && admin.includes('patch(release ? "release" : "cancel"'));
 
