@@ -22,6 +22,9 @@ export type OrderListRow = {
   deliveryPhone?: string | null;
   myBidPriceVnd?: string | null;
   driverStage?: string | null;
+  assignedToUserId?: string | null;
+  assignedToName?: string | null;
+  acceptedByUserId?: string | null;
 };
 
 export const CUSTOMER_NODE_TABS = [

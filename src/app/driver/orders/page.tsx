@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Button, Card, Input, Modal, Space, Table, Tabs, Typography, message } from "antd";
+import { Button, Card, Input, Modal, Select, Space, Table, Tabs, Typography, message } from "antd";
 import { DriverShell } from "@/components/DriverShell";
 import { MatchSuggestions } from "@/components/MatchSuggestions";
 import { orderColumns, orderLink } from "@/components/OrderListBits";
@@ -11,6 +11,8 @@ import { useI18n } from "@/components/I18nProvider";
 import { canReleaseBeforePickup } from "@/lib/market-client";
 import { DRIVER_NODE_TABS, orderInTab, orderMatches, orderQueryFields, type OrderListRow } from "@/lib/order-view";
 
+type SubDriver = { id: string; displayName?: string; username: string };
+
 export default function MyDriverOrders() {
   const { t } = useI18n();
   const [rows, setRows] = useState<OrderListRow[]>([]);
@@ -18,6 +20,11 @@ export default function MyDriverOrders() {
   const [tab, setTab] = useState("all");
   const [query, setQuery] = useState<Record<string, string>>({});
   const [copyingId, setCopyingId] = useState<string | null>(null);
+  const [canAssign, setCanAssign] = useState(false);
+  const [subs, setSubs] = useState<SubDriver[]>([]);
+  const [assignRow, setAssignRow] = useState<OrderListRow | null>(null);
+  const [subUserId, setSubUserId] = useState<string | undefined>();
+  const [assigning, setAssigning] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -29,6 +36,14 @@ export default function MyDriverOrders() {
 
   useEffect(() => {
     void load();
+    (async () => {
+      const me = await apiFetch<{ role?: string; carrierKind?: string | null }>("/api/auth/me");
+      const company = me.data?.role === "CARRIER_MAIN" && me.data?.carrierKind === "COMPANY";
+      setCanAssign(!!company);
+      if (!company) return;
+      const team = await apiFetch<{ subs: SubDriver[] }>("/api/driver/team");
+      if (team.ok) setSubs(team.data?.subs || []);
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t]);
 
@@ -84,6 +99,30 @@ export default function MyDriverOrders() {
     }
   };
 
+  const canAssignRow = (row: OrderListRow) =>
+    canAssign && subs.length > 0 && (row.status === "PENDING_EXECUTION" || row.status === "IN_TRANSIT");
+
+  const confirmAssign = async () => {
+    if (!assignRow || !subUserId) {
+      message.warning(t("driver.assign_ph", "分配给子账号"));
+      return;
+    }
+    setAssigning(true);
+    const res = await apiFetch(`/api/driver/orders/${assignRow.id}`, {
+      method: "POST",
+      body: JSON.stringify({ action: "assign", subUserId }),
+    });
+    setAssigning(false);
+    if (!res.ok) {
+      message.error(res.message || t("common.op_fail", "操作失败"));
+      return;
+    }
+    message.success(t("driver.assign_ok", "已分配给子账号司机"));
+    setAssignRow(null);
+    setSubUserId(undefined);
+    void load();
+  };
+
   const shown = useMemo(() => rows.filter((row) => orderInTab(row, tab) && orderMatches(row, query, t)), [rows, tab, query, t]);
   return (
     <DriverShell>
@@ -96,7 +135,7 @@ export default function MyDriverOrders() {
           rowKey="id"
           loading={loading}
           dataSource={shown}
-          scroll={{ x: 1680 }}
+          scroll={{ x: 1780 }}
           pagination={{
             pageSize: 15,
             showSizeChanger: true,
@@ -105,7 +144,7 @@ export default function MyDriverOrders() {
           }}
           columns={orderColumns(t, {
             title: t("order.op", "操作"),
-            width: 280,
+            width: 360,
             fixed: "right",
             render: (_, row) => (
               <Space size={4} wrap>
@@ -113,6 +152,25 @@ export default function MyDriverOrders() {
                 <Button size="small" loading={copyingId === row.id} onClick={() => void copyCrewLink(row.id)}>
                   {t("crew.copy_link_short", "跟踪链接")}
                 </Button>
+                {canAssignRow(row) ? (
+                  <Button
+                    size="small"
+                    type="primary"
+                    onClick={() => {
+                      setAssignRow(row);
+                      setSubUserId(row.assignedToUserId || undefined);
+                    }}
+                  >
+                    {row.assignedToName
+                      ? t("driver.reassign", "改派司机")
+                      : t("driver.assign_driver", "分配司机")}
+                  </Button>
+                ) : null}
+                {row.assignedToName ? (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t("driver.assigned_to", "已派")}: {row.assignedToName}
+                  </Typography.Text>
+                ) : null}
                 {canReleaseBeforePickup(row) ? (
                   <Button size="small" danger onClick={() => releaseOrder(row)}>
                     {t("order.cancel_release", "取消履约")}
@@ -123,6 +181,30 @@ export default function MyDriverOrders() {
           })}
         />
       </Card>
+
+      <Modal
+        title={t("driver.assign_driver", "分配司机")}
+        open={!!assignRow}
+        onCancel={() => {
+          setAssignRow(null);
+          setSubUserId(undefined);
+        }}
+        onOk={() => void confirmAssign()}
+        confirmLoading={assigning}
+        okText={t("action.assign", "分配")}
+        destroyOnClose
+      >
+        <Typography.Paragraph type="secondary">
+          {assignRow?.orderNo} · {t("driver.assign_list_tip", "将待执行订单派给本公司子账号，对方执行版 App 可见且不含价格。")}
+        </Typography.Paragraph>
+        <Select
+          style={{ width: "100%" }}
+          placeholder={t("driver.assign_ph", "分配给子账号")}
+          value={subUserId}
+          onChange={setSubUserId}
+          options={subs.map((s) => ({ value: s.id, label: `${s.displayName || s.username}（${s.username}）` }))}
+        />
+      </Modal>
     </DriverShell>
   );
 }

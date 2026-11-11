@@ -47,6 +47,7 @@ export async function GET(req: NextRequest) {
       where,
       include: {
         carrierBids: isSub ? { where: { bidderUserId: user!.id } } : true,
+        assignedTo: { select: { id: true, displayName: true, username: true } },
       },
       orderBy: { createdAt: "desc" },
       take: scope === "mine" || scope === "tasks" || scope === "crew" ? 200 : 80,
@@ -60,6 +61,8 @@ export async function GET(req: NextRequest) {
       const mine = o.carrierBids.find((bid) => bid.bidderUserId === user!.id);
       view.myBidPriceVnd = mine ? mine.priceVnd.toString() : null;
       view.carrierBids = o.carrierBids.map((b) => ({ ...b, priceVnd: b.priceVnd.toString() }));
+      view.assignedToName = o.assignedTo?.displayName || o.assignedTo?.username || null;
+      view.assignedToUserId = o.assignedToUserId;
       if (!scope && caps.length) {
         let best: { score: number; reason: string } | null = null;
         for (const cap of caps) {
