@@ -95,11 +95,10 @@ function DriverLoginForm() {
             {t("action.login", "登录")}
           </Button>
         </Form>
-        {!isCrew ? (
-          <div style={{ marginTop: 12 }}>
-            <Link href="/driver/register">{t("action.register", "注册")}</Link>
-          </div>
-        ) : null}
+        <div style={{ marginTop: 12, display: "flex", gap: 12, flexWrap: "wrap" }}>
+          {!isCrew ? <Link href="/driver/register">{t("action.register", "注册")}</Link> : null}
+          <Link href="/driver/download">{t("driver.app_download", "司机 App 下载")}</Link>
+        </div>
       </Card>
     </div>
   );

@@ -16,7 +16,8 @@ export async function middleware(req: NextRequest) {
     pathname === "/login" ||
     pathname === "/register" ||
     pathname === "/driver/login" ||
-    pathname === "/driver/register"
+    pathname === "/driver/register" ||
+    pathname === "/driver/download"
   ) {
     return NextResponse.next();
   }

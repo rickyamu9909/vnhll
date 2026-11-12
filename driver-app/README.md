@@ -36,4 +36,10 @@ powershell -ExecutionPolicy Bypass -File C:\Users\10841\android-build\ants-andro
 - `C:\Users\10841\android-build\ANTS-driver.apk`
 - `C:\Users\10841\android-build\ANTS-driver-crew.apk`
 
-可复制到本目录 `driver-app/` 便于分发。首次安装允许未知来源、定位、后台定位、忽略电池优化。
+可复制到本目录 `driver-app/` 便于分发。线上直链（务必用 Chrome 打开，勿用 Zalo/微信传 APK）：
+
+- 下载页：https://vnhll-production.up.railway.app/driver/download
+- 主账号：https://vnhll-production.up.railway.app/app/ants-main.apk
+- 执行版：https://vnhll-production.up.railway.app/app/ants-crew.apk
+
+首次安装允许未知来源、定位、后台定位、忽略电池优化。
