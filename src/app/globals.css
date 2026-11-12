@@ -57,42 +57,159 @@ a {
   background: #e8eef6;
 }
 
-/* 订单详情：标签窄、内容宽，超长省略（对齐建单页紧凑感） */
-.order-info-grid.ant-descriptions-bordered .ant-descriptions-view > table {
-  table-layout: fixed;
-  width: 100%;
+/* 订单详情宫格：手机 2 列，桌面 4 列；地址可换行 */
+.order-info-grid-css {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
 }
-.order-info-grid.ant-descriptions-bordered .ant-descriptions-item-label,
-.order-info-grid.ant-descriptions-bordered .ant-descriptions-item-content {
-  padding: 6px 8px;
-  font-size: 13px;
-  vertical-align: middle;
-}
-.order-info-grid.ant-descriptions-bordered .ant-descriptions-item-label {
-  width: 72px !important;
-  min-width: 72px !important;
-  max-width: 88px !important;
-  white-space: nowrap;
-  color: #64748b;
-  background: #f8fafc;
-}
-.order-info-grid.ant-descriptions-bordered .ant-descriptions-item-content {
-  width: auto;
+.order-info-grid-css .oig-item {
+  padding: 8px 10px;
+  border-right: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
   min-width: 0;
-  overflow: hidden;
+  background: #fff;
 }
-.order-info-grid .order-info-cell {
+.order-info-grid-css .oig-label {
+  font-size: 12px;
+  color: #64748b;
+  margin-bottom: 2px;
+  line-height: 1.3;
+}
+.order-info-grid-css .oig-value {
+  font-size: 13px;
+  color: #0f172a;
+  line-height: 1.45;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.order-info-grid-css .oig-span-2 {
+  grid-column: span 2;
+}
+.order-info-grid-css .oig-span-4 {
+  grid-column: span 2;
+}
+@media (min-width: 768px) {
+  .order-info-grid-css {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .order-info-grid-css .oig-span-2 {
+    grid-column: span 2;
+  }
+  .order-info-grid-css .oig-span-4 {
+    grid-column: span 4;
+  }
+  .order-info-grid-css .oig-value {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .order-info-grid-css .oig-span-2 .oig-value,
+  .order-info-grid-css .oig-span-4 .oig-value {
+    white-space: normal;
+  }
+}
+
+/* 查询条件：按屏宽自动多列，避免强制单列导致过长滑动 */
+.query-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0 8px;
+}
+.query-fields-item {
+  margin-bottom: 8px !important;
+}
+.query-fields-item .ant-form-item-control-input,
+.query-fields-item .ant-input-affix-wrapper,
+.query-fields-item .ant-input {
+  width: 100% !important;
+}
+.query-fields-actions {
+  display: flex !important;
+  flex-wrap: wrap;
+}
+.query-fields-actions .query-fields-btn {
+  flex: 1 1 120px;
+}
+@media (min-width: 768px) {
+  .query-fields-grid {
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  }
+  .query-fields-actions .query-fields-btn {
+    flex: 0 0 auto;
+    width: auto !important;
+  }
+}
+
+/* 订单列表卡片（手机） */
+.order-result-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.order-result-card {
+  border-radius: 10px !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+.order-result-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.order-result-card-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+  font-size: 13px;
+}
+.order-result-card-grid .span-2 {
+  grid-column: span 2;
+}
+.order-result-card-grid .muted {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
+  font-size: 12px;
+  color: #64748b;
+  margin-bottom: 2px;
+}
+.order-result-card-grid .wrap {
+  word-break: break-word;
+  overflow-wrap: anywhere;
   line-height: 1.4;
 }
-@media (max-width: 575px) {
-  .order-info-grid.ant-descriptions-bordered .ant-descriptions-item-label {
-    width: 96px !important;
-    max-width: 96px !important;
+.desktop-only-table {
+  display: none;
+}
+.mobile-only-cards {
+  display: block;
+}
+@media (min-width: 768px) {
+  .desktop-only-table {
+    display: block;
+  }
+  .mobile-only-cards {
+    display: none;
+  }
+}
+
+/* 手机上 Alert 操作按钮不挤压正文 */
+@media (max-width: 767px) {
+  .ant-alert-with-description,
+  .ant-alert {
+    align-items: flex-start;
+  }
+  .ant-alert-action {
+    margin-inline-start: 0 !important;
+    margin-top: 8px;
+    width: 100%;
+  }
+  .ant-alert-action .ant-btn {
+    width: 100%;
   }
 }
 

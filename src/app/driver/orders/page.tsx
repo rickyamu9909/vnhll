@@ -5,6 +5,7 @@ import { Button, Card, Input, Modal, Select, Space, Table, Tabs, Typography, mes
 import { DriverShell } from "@/components/DriverShell";
 import { MatchSuggestions } from "@/components/MatchSuggestions";
 import { orderColumns, orderLink } from "@/components/OrderListBits";
+import { MobileListFooter, OrderResultCards } from "@/components/OrderResultCards";
 import { QueryFields } from "@/components/QueryFields";
 import { apiFetch } from "@/lib/client";
 import { useI18n } from "@/components/I18nProvider";
@@ -124,62 +125,71 @@ export default function MyDriverOrders() {
   };
 
   const shown = useMemo(() => rows.filter((row) => orderInTab(row, tab) && orderMatches(row, query, t)), [rows, tab, query, t]);
+
+  const rowActions = (row: OrderListRow) => (
+    <Space size={4} wrap>
+      {orderLink(`/driver/orders/${row.id}`, t("action.detail", "详情"))}
+      <Button size="small" loading={copyingId === row.id} onClick={() => void copyCrewLink(row.id)}>
+        {t("crew.copy_link_short", "跟踪链接")}
+      </Button>
+      {canAssignRow(row) ? (
+        <Button
+          size="small"
+          type="primary"
+          onClick={() => {
+            setAssignRow(row);
+            setSubUserId(row.assignedToUserId || undefined);
+          }}
+        >
+          {row.assignedToName ? t("driver.reassign", "改派司机") : t("driver.assign_driver", "分配司机")}
+        </Button>
+      ) : null}
+      {row.assignedToName ? (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {t("driver.assigned_to", "已派")}: {row.assignedToName}
+        </Typography.Text>
+      ) : null}
+      {canReleaseBeforePickup(row) ? (
+        <Button size="small" danger onClick={() => releaseOrder(row)}>
+          {t("order.cancel_release", "取消履约")}
+        </Button>
+      ) : null}
+    </Space>
+  );
+
   return (
     <DriverShell>
-      <Typography.Title level={3}>{t("driver.mine", "我的订单")}</Typography.Title>
+      <Typography.Title level={3} style={{ fontSize: 20 }}>
+        {t("driver.mine", "我的订单")}
+      </Typography.Title>
       <MatchSuggestions />
-      <Card>
+      <Card styles={{ body: { padding: 12 } }}>
         <Tabs activeKey={tab} onChange={setTab} items={DRIVER_NODE_TABS.map((item) => ({ key: item.key, label: t(item.labelKey) }))} />
         <QueryFields fields={orderQueryFields(t)} onSearch={setQuery} />
-        <Table
-          rowKey="id"
-          loading={loading}
-          dataSource={shown}
-          scroll={{ x: 1780 }}
-          pagination={{
-            pageSize: 15,
-            showSizeChanger: true,
-            pageSizeOptions: ["15", "25", "50", "100", "500"],
-            showTotal: (total) => t("common.total", "共 {n} 条").replace("{n}", String(total)),
-          }}
-          columns={orderColumns(t, {
-            title: t("order.op", "操作"),
-            width: 360,
-            fixed: "right",
-            render: (_, row) => (
-              <Space size={4} wrap>
-                {orderLink(`/driver/orders/${row.id}`, t("action.detail", "详情"))}
-                <Button size="small" loading={copyingId === row.id} onClick={() => void copyCrewLink(row.id)}>
-                  {t("crew.copy_link_short", "跟踪链接")}
-                </Button>
-                {canAssignRow(row) ? (
-                  <Button
-                    size="small"
-                    type="primary"
-                    onClick={() => {
-                      setAssignRow(row);
-                      setSubUserId(row.assignedToUserId || undefined);
-                    }}
-                  >
-                    {row.assignedToName
-                      ? t("driver.reassign", "改派司机")
-                      : t("driver.assign_driver", "分配司机")}
-                  </Button>
-                ) : null}
-                {row.assignedToName ? (
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {t("driver.assigned_to", "已派")}: {row.assignedToName}
-                  </Typography.Text>
-                ) : null}
-                {canReleaseBeforePickup(row) ? (
-                  <Button size="small" danger onClick={() => releaseOrder(row)}>
-                    {t("order.cancel_release", "取消履约")}
-                  </Button>
-                ) : null}
-              </Space>
-            ),
-          })}
-        />
+        <div className="mobile-only-cards">
+          <OrderResultCards rows={shown} loading={loading} actions={rowActions} />
+          {!loading ? <MobileListFooter total={shown.length} t={t} /> : null}
+        </div>
+        <div className="desktop-only-table">
+          <Table
+            rowKey="id"
+            loading={loading}
+            dataSource={shown}
+            scroll={{ x: 1780 }}
+            pagination={{
+              pageSize: 15,
+              showSizeChanger: true,
+              pageSizeOptions: ["15", "25", "50", "100", "500"],
+              showTotal: (total) => t("common.total", "共 {n} 条").replace("{n}", String(total)),
+            }}
+            columns={orderColumns(t, {
+              title: t("order.op", "操作"),
+              width: 360,
+              fixed: "right",
+              render: (_, row) => rowActions(row),
+            })}
+          />
+        </div>
       </Card>
 
       <Modal

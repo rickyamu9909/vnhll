@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Card, Space, Table, Typography, message } from "antd";
 import { DriverShell } from "@/components/DriverShell";
 import { orderColumns, orderLink } from "@/components/OrderListBits";
+import { MobileListFooter, OrderResultCards } from "@/components/OrderResultCards";
 import { QueryFields } from "@/components/QueryFields";
 import { apiFetch } from "@/lib/client";
 import { useI18n } from "@/components/I18nProvider";
@@ -46,46 +47,56 @@ export default function CrewTasksPage() {
 
   const shown = useMemo(() => rows.filter((row) => orderMatches(row, query, t)), [rows, query, t]);
 
+  const rowActions = (row: OrderListRow) => (
+    <Space size={8} wrap>
+      {orderLink(`/driver/orders/${row.id}`, t("action.detail", "详情"))}
+      {canReleaseBeforePickup(row) ? (
+        <Button size="small" danger onClick={() => releaseOrder(row)}>
+          {t("order.cancel_release", "取消履约")}
+        </Button>
+      ) : null}
+    </Space>
+  );
+
   return (
     <DriverShell>
-      <Typography.Title level={3}>{t("driver.crew_tasks", "我的任务")}</Typography.Title>
+      <Typography.Title level={3} style={{ fontSize: 20 }}>
+        {t("driver.crew_tasks", "我的任务")}
+      </Typography.Title>
       <Alert
         type="info"
         showIcon
         style={{ marginBottom: 12 }}
         message={t("driver.sub_no_price", "车队分配任务：本页不含价格，请按地址完成提货与送达。")}
       />
-      <Card>
+      <Card styles={{ body: { padding: 12 } }}>
         <QueryFields fields={orderQueryFields(t).filter((f) => f.name !== "price")} onSearch={setQuery} />
-        <Table
-          rowKey="id"
-          loading={loading}
-          dataSource={shown}
-          scroll={{ x: 1200 }}
-          pagination={{
-            pageSize: 15,
-            showTotal: (total) => t("common.total", "共 {n} 条").replace("{n}", String(total)),
-          }}
-          columns={orderColumns(
-            t,
-            {
-              title: t("order.op", "操作"),
-              width: 200,
-              fixed: "right",
-              render: (_, row) => (
-                <Space size={4} wrap>
-                  {orderLink(`/driver/orders/${row.id}`, t("action.detail", "详情"))}
-                  {canReleaseBeforePickup(row) ? (
-                    <Button size="small" danger onClick={() => releaseOrder(row)}>
-                      {t("order.cancel_release", "取消履约")}
-                    </Button>
-                  ) : null}
-                </Space>
-              ),
-            },
-            { hidePrice: true }
-          )}
-        />
+        <div className="mobile-only-cards">
+          <OrderResultCards rows={shown} loading={loading} hidePrice actions={rowActions} />
+          {!loading ? <MobileListFooter total={shown.length} t={t} /> : null}
+        </div>
+        <div className="desktop-only-table">
+          <Table
+            rowKey="id"
+            loading={loading}
+            dataSource={shown}
+            scroll={{ x: 1200 }}
+            pagination={{
+              pageSize: 15,
+              showTotal: (total) => t("common.total", "共 {n} 条").replace("{n}", String(total)),
+            }}
+            columns={orderColumns(
+              t,
+              {
+                title: t("order.op", "操作"),
+                width: 200,
+                fixed: "right",
+                render: (_, row) => rowActions(row),
+              },
+              { hidePrice: true }
+            )}
+          />
+        </div>
       </Card>
     </DriverShell>
   );
