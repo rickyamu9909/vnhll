@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Card, Space, Table, Typography, message } from "antd";
+import { Button, Card, Space, Table, Typography, message } from "antd";
 import { DriverShell } from "@/components/DriverShell";
 import { orderColumns, orderLink } from "@/components/OrderListBits";
 import { MobileListFooter, OrderResultCards } from "@/components/OrderResultCards";
@@ -63,12 +63,6 @@ export default function CrewTasksPage() {
       <Typography.Title level={3} style={{ fontSize: 20 }}>
         {t("driver.crew_tasks", "我的任务")}
       </Typography.Title>
-      <Alert
-        type="info"
-        showIcon
-        style={{ marginBottom: 12 }}
-        message={t("driver.sub_no_price", "车队分配任务：本页不含价格，请按地址完成提货与送达。")}
-      />
       <Card styles={{ body: { padding: 12 } }}>
         <QueryFields fields={orderQueryFields(t).filter((f) => f.name !== "price")} onSearch={setQuery} />
         <div className="mobile-only-cards">

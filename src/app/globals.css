@@ -197,19 +197,34 @@ a {
   }
 }
 
-/* 手机上 Alert 操作按钮不挤压正文 */
-@media (max-width: 767px) {
-  .ant-alert-with-description,
-  .ant-alert {
-    align-items: flex-start;
-  }
+/* 手机横幅：禁止被挤成竖排单字 */
+.mobile-alert-banner.ant-alert,
+.ant-alert {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.ant-alert .ant-alert-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.ant-alert .ant-alert-message {
+  white-space: normal !important;
+  word-break: normal !important;
+  overflow-wrap: break-word;
+  writing-mode: horizontal-tb !important;
+}
+.ant-alert-action {
+  margin-inline-start: 0 !important;
+  margin-top: 8px;
+  flex: 0 0 auto;
+  width: 100%;
+}
+@media (min-width: 768px) {
   .ant-alert-action {
-    margin-inline-start: 0 !important;
-    margin-top: 8px;
-    width: 100%;
-  }
-  .ant-alert-action .ant-btn {
-    width: 100%;
+    margin-inline-start: 12px !important;
+    margin-top: 0;
+    width: auto;
   }
 }
 
