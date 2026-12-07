@@ -18,7 +18,10 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   const action = String(body.action || "");
   try {
     if (action === "stage") {
-      const updated = await setDriverStage(order.id, null, String(body.stage || ""), body.photos, { crew: true });
+      const updated = await setDriverStage(order.id, null, String(body.stage || ""), body.photos, {
+        crew: true,
+        reason: body.reason != null ? String(body.reason) : undefined,
+      });
       return jsonOk({
         id: updated.id,
         status: updated.status,

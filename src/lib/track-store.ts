@@ -2,17 +2,21 @@ import { OrderStatus } from "@prisma/client";
 import { prisma } from "./prisma";
 import { haversineKm, historyTrailPolyline, navRouteCached, routePolyline, truckDurationMin, validVnCoord } from "./geo";
 import { ensureOrderCoords } from "./order-geo";
-import { TRACK_START_STAGES, cleanRecordedAt, cleanSpeed, cleanStatusText, shareOnForStatus, trackFreshness, validCoord } from "./track";
+import { TRACK_START_STAGES, cleanRecordedAt, cleanSpeed, cleanStatusText, shareOnForStatus, trackFreshness } from "./track";
 
 const OPEN_STATUSES: OrderStatus[] = [OrderStatus.PENDING_EXECUTION, OrderStatus.IN_TRANSIT, OrderStatus.MATCHED];
 const ACTIVE_STAGES = [...TRACK_START_STAGES];
+export const TRACK_SHARE_MAX_MS = 3 * 24 * 60 * 60 * 1000;
 
-/** 关掉历史误开的上报：未点前往提货 / 已结束状态 */
-export async function cleanupStaleTrackShare(userId: string) {
+/** 关掉历史误开的上报：未点前往提货 / 已结束状态 / 超过 3 天 */
+export async function cleanupStaleTrackShare(userId?: string) {
+  const ownerFilter = userId
+    ? { OR: [{ assignedToUserId: userId }, { assignedToUserId: null, acceptedByUserId: userId }] }
+    : {};
   await prisma.order.updateMany({
     where: {
       trackShareOn: true,
-      OR: [{ assignedToUserId: userId }, { assignedToUserId: null, acceptedByUserId: userId }],
+      ...ownerFilter,
       AND: [
         {
           OR: [
@@ -23,8 +27,33 @@ export async function cleanupStaleTrackShare(userId: string) {
         },
       ],
     },
-    data: { trackShareOn: false },
+    data: { trackShareOn: false, trackShareStartedAt: null },
   });
+
+  const expired = await prisma.order.findMany({
+    where: {
+      trackShareOn: true,
+      ...ownerFilter,
+      trackShareStartedAt: { lt: new Date(Date.now() - TRACK_SHARE_MAX_MS) },
+    },
+    select: { id: true, status: true },
+    take: 100,
+  });
+  for (const row of expired) {
+    await prisma.order.update({
+      where: { id: row.id },
+      data: {
+        trackShareOn: false,
+        statusLogs: {
+          create: {
+            fromStatus: row.status,
+            toStatus: row.status,
+            note: "轨迹上报超 3 天自动结束",
+          },
+        },
+      },
+    });
+  }
 }
 
 /** 仅「前往提货」及之后履约节点，且 trackShareOn，才出现在顶部横幅 */
@@ -82,19 +111,38 @@ export async function saveTrackReports(
   const rejected: string[] = [];
   for (const report of reports.slice(0, 50)) {
     const orderId = String(report.orderId || "");
-    const coord = validCoord(report.lat, report.lng);
+    const coord = validVnCoord(report.lat, report.lng);
     const recordedAt = cleanRecordedAt(report.recordedAt);
     if (!orderId || !coord || !recordedAt) {
-      rejected.push(orderId || "bad-point");
+      rejected.push(orderId || "outside-vn");
       continue;
     }
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      select: { id: true, status: true, trackShareOn: true, driverStage: true, acceptedByUserId: true, assignedToUserId: true },
+      select: {
+        id: true,
+        status: true,
+        trackShareOn: true,
+        trackShareStartedAt: true,
+        driverStage: true,
+        acceptedByUserId: true,
+        assignedToUserId: true,
+      },
     });
     const owner = order?.assignedToUserId || order?.acceptedByUserId;
     const stageOk = !!order?.driverStage && ([...ACTIVE_STAGES, "issue"] as string[]).includes(order.driverStage);
     if (!order || owner !== userId || !order.trackShareOn || !shareOnForStatus(order.status) || !stageOk) {
+      rejected.push(orderId);
+      continue;
+    }
+    if (order.trackShareStartedAt && Date.now() - order.trackShareStartedAt.getTime() > TRACK_SHARE_MAX_MS) {
+      await prisma.order.update({
+        where: { id: orderId },
+        data: {
+          trackShareOn: false,
+          statusLogs: { create: { fromStatus: order.status, toStatus: order.status, note: "轨迹上报超 3 天自动结束" } },
+        },
+      });
       rejected.push(orderId);
       continue;
     }
@@ -134,18 +182,29 @@ export async function saveCrewTrackReports(
   const rejected: string[] = [];
   for (const report of reports.slice(0, 50)) {
     const reportOrderId = String(report.orderId || orderId);
-    const coord = validCoord(report.lat, report.lng);
+    const coord = validVnCoord(report.lat, report.lng);
     const recordedAt = cleanRecordedAt(report.recordedAt);
     if (reportOrderId !== orderId || !coord || !recordedAt) {
-      rejected.push(reportOrderId || "bad-point");
+      rejected.push(reportOrderId || "outside-vn");
       continue;
     }
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      select: { id: true, status: true, trackShareOn: true, driverStage: true },
+      select: { id: true, status: true, trackShareOn: true, trackShareStartedAt: true, driverStage: true },
     });
     const stageOk = !!order?.driverStage && ([...ACTIVE_STAGES, "issue"] as string[]).includes(order.driverStage);
     if (!order || !order.trackShareOn || !shareOnForStatus(order.status) || !stageOk) {
+      rejected.push(orderId);
+      continue;
+    }
+    if (order.trackShareStartedAt && Date.now() - order.trackShareStartedAt.getTime() > TRACK_SHARE_MAX_MS) {
+      await prisma.order.update({
+        where: { id: orderId },
+        data: {
+          trackShareOn: false,
+          statusLogs: { create: { fromStatus: order.status, toStatus: order.status, note: "轨迹上报超 3 天自动结束" } },
+        },
+      });
       rejected.push(orderId);
       continue;
     }
@@ -285,6 +344,7 @@ export async function readOrderTrack(orderId: string) {
 
   const pickupText = [order.originAddress, order.originCity, order.originProvince].filter(Boolean).join(", ");
   const deliveryText = [order.destAddress, order.destCity, order.destProvince].filter(Boolean).join(", ");
+  const vnCount = plausible.filter((p) => !!validVnCoord(p.lat, p.lng)).length;
   return {
     orderNo: order.orderNo,
     status: order.status,
@@ -303,9 +363,26 @@ export async function readOrderTrack(orderId: string) {
     eta,
     historyPolyline: trail?.line || null,
     historySource: trail?.source || null,
+    pointStats: { total: plausible.length, vn: vnCount },
     latest: latest
       ? { ...latest, recordedAt: latest.recordedAt.toISOString(), speedKmh: latest.speedKmh }
       : null,
-    points: plausible.map((point) => ({ ...point, recordedAt: point.recordedAt.toISOString() })),
+    points: plausible.map((point) => ({
+      ...point,
+      recordedAt: point.recordedAt.toISOString(),
+      inVn: !!validVnCoord(point.lat, point.lng),
+    })),
   };
+}
+
+/** 管理端：删除境外历史轨迹点（不参与画线的脏数据） */
+export async function purgeNonVnTrackPoints(orderId: string) {
+  const rows = await prisma.orderTrackPoint.findMany({
+    where: { orderId },
+    select: { id: true, lat: true, lng: true },
+  });
+  const ids = rows.filter((r) => !validVnCoord(r.lat, r.lng)).map((r) => r.id);
+  if (!ids.length) return { deleted: 0 };
+  await prisma.orderTrackPoint.deleteMany({ where: { id: { in: ids } } });
+  return { deleted: ids.length };
 }

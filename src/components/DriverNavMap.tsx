@@ -176,30 +176,73 @@ export function DriverNavMap({
           }
         };
 
+        const applyHere = (here: { lat: number; lng: number }) => {
+          setPos(here);
+          setError("");
+          if (!meMarker) {
+            meMarker = L.circleMarker([here.lat, here.lng], {
+              radius: 8,
+              color: "#16a34a",
+              fillColor: "#22c55e",
+              fillOpacity: 0.9,
+            }).addTo(map);
+            if (dest) void drawRoute(here, dest, true);
+            else map.setView([here.lat, here.lng], 14);
+          } else {
+            meMarker.setLatLng([here.lat, here.lng]);
+            if (dest) void drawRoute(here, dest, false);
+          }
+        };
+
+        const nativeFallback = () => {
+          const shell = (window as Window & { DriverShell?: { lastLocation?: () => { lat: number; lng: number } | null } }).DriverShell;
+          const last = shell?.lastLocation?.();
+          if (last && Number.isFinite(last.lat) && Number.isFinite(last.lng)) {
+            applyHere({ lat: last.lat, lng: last.lng });
+            setWarn(t("nav.native_fallback", "页内定位较慢，已使用 App 最近一次定位。"));
+            return true;
+          }
+          return false;
+        };
+
         if (!navigator.geolocation) {
-          setError(t("nav.no_geo", "当前浏览器不支持定位"));
+          if (!nativeFallback()) setError(t("nav.no_geo", "当前浏览器不支持定位"));
           return;
         }
+        let retries = 0;
+        const onGeoError = (err: GeolocationPositionError) => {
+          if (cancelled) return;
+          if (retries < 2) {
+            retries += 1;
+            window.setTimeout(() => {
+              if (cancelled) return;
+              navigator.geolocation.getCurrentPosition(
+                (p) => applyHere({ lat: p.coords.latitude, lng: p.coords.longitude }),
+                () => {
+                  if (!nativeFallback()) {
+                    setError(
+                      t("nav.geo_fail_code", "定位失败（code {code}），请允许位置权限后重试").replace(
+                        "{code}",
+                        String(err.code)
+                      )
+                    );
+                  }
+                },
+                { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+              );
+            }, 800);
+            return;
+          }
+          if (!nativeFallback()) {
+            setError(
+              t("nav.geo_fail_code", "定位失败（code {code}），请允许位置权限后重试").replace("{code}", String(err.code))
+            );
+          }
+        };
         watchId = navigator.geolocation.watchPosition(
-          (p) => {
-            const here = { lat: p.coords.latitude, lng: p.coords.longitude };
-            setPos(here);
-            if (!meMarker) {
-              meMarker = L.circleMarker([here.lat, here.lng], {
-                radius: 8,
-                color: "#16a34a",
-                fillColor: "#22c55e",
-                fillOpacity: 0.9,
-              }).addTo(map);
-              if (dest) void drawRoute(here, dest, true);
-              else map.setView([here.lat, here.lng], 14);
-            } else {
-              meMarker.setLatLng([here.lat, here.lng]);
-              if (dest) void drawRoute(here, dest, false);
-            }
-          },
-          () => setError(t("nav.geo_fail", "定位失败，请允许位置权限后重试")),
-          { enableHighAccuracy: false, maximumAge: 15000, timeout: 12000 }
+          (p) => applyHere({ lat: p.coords.latitude, lng: p.coords.longitude }),
+          onGeoError,
+          { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
         );
       } catch {
         setError(t("nav.map_fail", "地图加载失败"));

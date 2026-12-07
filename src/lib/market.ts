@@ -19,6 +19,7 @@ import { DRIVER_ISSUE, DRIVER_STAGES } from "./stages";
 import { shareOnForStatus, stageEnablesTracking } from "./track";
 import { capacityMatchBlock, placeById, placeFromText } from "./places";
 import { canHardCancelStatus, canReleaseBeforePickup } from "./market-client";
+import { cleanupStaleTrackShare } from "./track-store";
 
 export { parseProofPhotos } from "./proof-photos";
 export { canCustomerCancel, canHardCancelStatus, canReleaseBeforePickup } from "./market-client";
@@ -425,6 +426,8 @@ async function runSweep() {
     },
     data: { status: "EXPIRED" },
   });
+
+  await cleanupStaleTrackShare();
 }
 
 export async function acceptPathA(orderId: string, userId: string) {
@@ -641,7 +644,13 @@ export function normalizeProofPhotos(raw: unknown, label: string): string[] {
   return list;
 }
 
-export async function setDriverStage(orderId: string, userId: string | null, stageKey: string, photos?: unknown, opts?: { crew?: boolean }) {
+export async function setDriverStage(
+  orderId: string,
+  userId: string | null,
+  stageKey: string,
+  photos?: unknown,
+  opts?: { crew?: boolean; reason?: string }
+) {
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order) throw new Error("订单不存在");
   if (!opts?.crew) {
@@ -655,23 +664,34 @@ export async function setDriverStage(orderId: string, userId: string | null, sta
   if (order.status === OrderStatus.DELIVERED && stageKey !== "delivered" && !issue) {
     throw new Error("已送达后不能改回前面的节点");
   }
+  const reason = String(opts?.reason || "").trim();
+  if (issue && reason.length < 2) throw new Error("请填写车辆异常原因");
   const next = (issue ? order.status : spec!.status) as OrderStatus;
   const label = issue ? DRIVER_ISSUE.label : spec!.label;
   let trackShareOn = order.trackShareOn;
+  let trackShareStartedAt: Date | null | undefined = undefined;
   if (stageKey === "delivered" || !shareOnForStatus(next)) {
     trackShareOn = false;
+    trackShareStartedAt = null;
   } else if (stageEnablesTracking(stageKey)) {
     // 前往提货 / 已提货 / 运输中：开启并由当前操作司机持续上报
     trackShareOn = true;
+    if (!order.trackShareOn || !order.trackShareStartedAt) trackShareStartedAt = new Date();
   }
   // 车辆异常：不改轨迹开关
   const notePrefix = opts?.crew ? "外勤司机更新节点" : "司机更新节点";
+  const note = issue ? `${notePrefix}：${label}；原因：${reason}` : `${notePrefix}：${label}`;
   const data: Prisma.OrderUpdateInput = {
     driverStage: stageKey,
     status: next,
     trackShareOn,
-    statusLogs: { create: { fromStatus: order.status, toStatus: next, note: `${notePrefix}：${label}`, operatorId: userId } },
+    statusLogs: { create: { fromStatus: order.status, toStatus: next, note, operatorId: userId } },
   };
+  if (trackShareStartedAt !== undefined) data.trackShareStartedAt = trackShareStartedAt;
+  if (issue) {
+    const prev = order.abnormalNote?.trim();
+    data.abnormalNote = prev ? `${prev}\n[${new Date().toISOString().slice(0, 16)}] ${reason}` : reason;
+  }
   if (stageKey === "picked") {
     data.pickupPhotos = JSON.stringify(normalizeProofPhotos(photos, "装车照片"));
   }
@@ -701,7 +721,7 @@ export async function cancelDriverStage(orderId: string, userId: string | null, 
     where: { id: orderId },
     data: {
       driverStage: null,
-      ...(stopShare ? { trackShareOn: false } : {}),
+      ...(stopShare ? { trackShareOn: false, trackShareStartedAt: null } : {}),
       statusLogs: {
         create: {
           fromStatus: order.status,
@@ -724,6 +744,7 @@ export async function customerComplete(orderId: string, customerId: string) {
     data: {
       status: OrderStatus.COMPLETED,
       trackShareOn: false,
+      trackShareStartedAt: null,
       statusLogs: { create: { fromStatus: order.status, toStatus: OrderStatus.COMPLETED, note: "客户确认完成", operatorId: customerId } },
     },
   });

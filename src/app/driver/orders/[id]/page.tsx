@@ -66,6 +66,8 @@ export default function DriverOrderDetail() {
   const [photoModal, setPhotoModal] = useState<{ stage: PhotoStage; photos: string[] } | null>(null);
   const [submittingPhotos, setSubmittingPhotos] = useState(false);
   const [stageBusy, setStageBusy] = useState(false);
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [issueReason, setIssueReason] = useState("");
 
   const load = async () => {
     const res = await apiFetch<Detail>(`/api/driver/orders/${id}`);
@@ -130,6 +132,7 @@ export default function DriverOrderDetail() {
               status: (res.data as Detail).status || o.status,
               pickupPhotos: (res.data as Detail).pickupPhotos ?? o.pickupPhotos,
               deliveryPhotos: (res.data as Detail).deliveryPhotos ?? o.deliveryPhotos,
+              abnormalNote: (res.data as Detail).abnormalNote ?? o.abnormalNote,
             }
           : o
       );
@@ -215,6 +218,11 @@ export default function DriverOrderDetail() {
       openPhotoStage(stageKey);
       return;
     }
+    if (stageKey === DRIVER_ISSUE.key) {
+      setIssueReason("");
+      setIssueOpen(true);
+      return;
+    }
     void act("stage", { stage: stageKey });
   };
 
@@ -291,6 +299,15 @@ export default function DriverOrderDetail() {
           }
         />
         <OrderProofPhotos pickupPhotos={order.pickupPhotos} deliveryPhotos={order.deliveryPhotos} />
+        {order.abnormalNote ? (
+          <Alert
+            style={{ marginTop: 12 }}
+            type="error"
+            showIcon
+            message={t("stage.issue_latest", "最近异常原因")}
+            description={<Typography.Paragraph style={{ marginBottom: 0, whiteSpace: "pre-wrap" }}>{order.abnormalNote}</Typography.Paragraph>}
+          />
+        ) : null}
         {!isSub && order.myBidPriceVnd ? (
           <Alert
             style={{ marginTop: 16 }}
@@ -393,6 +410,31 @@ export default function DriverOrderDetail() {
         {photoModal ? (
           <MultiPhotoPicker value={photoModal.photos} maxCount={6} onChange={(photos) => setPhotoModal((prev) => (prev ? { ...prev, photos } : prev))} />
         ) : null}
+      </Modal>
+      <Modal
+        title={t("stage.issue_title", "车辆异常")}
+        open={issueOpen}
+        onCancel={() => !stageBusy && setIssueOpen(false)}
+        onOk={async () => {
+          if (issueReason.trim().length < 2) {
+            message.warning(t("stage.issue_need", "请填写车辆异常原因"));
+            return;
+          }
+          const ok = await act("stage", { stage: DRIVER_ISSUE.key, reason: issueReason.trim() });
+          if (ok) setIssueOpen(false);
+        }}
+        okText={t("stage.issue_ok", "确认异常")}
+        cancelText={t("action.cancel", "取消")}
+        confirmLoading={stageBusy}
+        destroyOnClose
+      >
+        <Typography.Paragraph type="secondary">{t("stage.issue_tip", "请填写异常原因，将写入订单日志并展示给客户/管理端。")}</Typography.Paragraph>
+        <Input.TextArea
+          rows={4}
+          value={issueReason}
+          onChange={(e) => setIssueReason(e.target.value)}
+          placeholder={t("stage.issue_ph", "例如：爆胎 / 堵车延误 / 车辆故障…")}
+        />
       </Modal>
     </DriverShell>
   );

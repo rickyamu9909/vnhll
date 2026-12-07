@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Alert, Card, Descriptions, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Descriptions, Space, Table, Tag, Typography, message } from "antd";
 import dayjs from "dayjs";
 import { BackButton } from "@/components/BackButton";
 import { useI18n } from "@/components/I18nProvider";
@@ -9,7 +9,7 @@ import { apiFetch, statusLabel } from "@/lib/client";
 import { localizeStatusText } from "@/lib/localize";
 import { attachBaseTiles as mountBaseTiles } from "@/lib/map-tiles";
 
-type Point = { lat: number; lng: number; speedKmh: number | null; statusText: string; recordedAt: string };
+type Point = { lat: number; lng: number; speedKmh: number | null; statusText: string; recordedAt: string; inVn?: boolean };
 type TrackData = {
   orderNo: string;
   status: string;
@@ -35,6 +35,7 @@ type TrackData = {
   } | null;
   historyPolyline?: Array<[number, number]> | null;
   historySource?: string | null;
+  pointStats?: { total: number; vn: number };
   latest: Point | null;
   points: Point[];
 };
@@ -167,6 +168,7 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
   const [data, setData] = useState<TrackData | null>(null);
   const [tileFailed, setTileFailed] = useState(false);
   const [navHint, setNavHint] = useState("");
+  const [purging, setPurging] = useState(false);
   const mapNode = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const LRef = useRef<LeafletNS | null>(null);
@@ -176,6 +178,13 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
     dots?: Array<{ remove?: () => void }>;
     builtKey?: string;
   }>({});
+  const isAdminTrack = apiUrl.includes("/api/admin/");
+
+  const reload = async () => {
+    const res = await apiFetch<TrackData>(apiUrl);
+    if (!res.ok || !res.data) message.error(res.message || t("track.fail", "轨迹加载失败"));
+    else setData(res.data);
+  };
 
   useEffect(() => {
     let stopped = false;
@@ -396,6 +405,36 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
           <Descriptions.Item label={t("track.text", "文字状态")}>
             {data?.latest ? localizeStatusText(data.latest.statusText, t) : "-"}
           </Descriptions.Item>
+          <Descriptions.Item label={t("track.points", "有效点数")}>
+            {data?.pointStats
+              ? t("track.points_val", "{vn} / {total}（越南境内 / 总上报）")
+                  .replace("{vn}", String(data.pointStats.vn))
+                  .replace("{total}", String(data.pointStats.total))
+              : "-"}
+            {isAdminTrack && data?.pointStats && data.pointStats.total > data.pointStats.vn ? (
+              <Button
+                size="small"
+                danger
+                loading={purging}
+                style={{ marginLeft: 8 }}
+                onClick={async () => {
+                  setPurging(true);
+                  const res = await apiFetch<{ deleted: number }>(apiUrl, {
+                    method: "POST",
+                    body: JSON.stringify({ action: "purge_outside_vn" }),
+                  });
+                  setPurging(false);
+                  if (!res.ok) message.error(res.message || t("common.op_fail", "操作失败"));
+                  else {
+                    message.success(t("track.purged", "已清除 {n} 个境外点").replace("{n}", String(res.data?.deleted || 0)));
+                    void reload();
+                  }
+                }}
+              >
+                {t("track.purge_outside", "清除境外轨迹点")}
+              </Button>
+            ) : null}
+          </Descriptions.Item>
           <Descriptions.Item label={t("track.last", "最后上报")}>
             {data?.latest ? dayjs(data.latest.recordedAt).format("MM-DD HH:mm:ss") : "-"}
           </Descriptions.Item>
@@ -453,8 +492,20 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
               dataIndex: "statusText",
               render: (value: string) => localizeStatusText(value, t),
             },
-            { title: t("track.coord", "坐标"), render: (_, row: Point) => `${row.lat.toFixed(5)}, ${row.lng.toFixed(5)}` },
+            {
+              title: t("track.coord", "坐标"),
+              render: (_, row: Point) => {
+                const outside = row.inVn === false || !inVietnam(row);
+                return (
+                  <Typography.Text type={outside ? "danger" : undefined} strong={outside}>
+                    {`${row.lat.toFixed(5)}, ${row.lng.toFixed(5)}`}
+                    {outside ? ` · ${t("track.outside_vn", "境外")}` : ""}
+                  </Typography.Text>
+                );
+              },
+            },
           ]}
+          rowClassName={(row: Point) => (row.inVn === false || !inVietnam(row) ? "track-row-outside" : "")}
         />
       </Card>
     </div>

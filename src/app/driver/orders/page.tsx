@@ -124,7 +124,10 @@ export default function MyDriverOrders() {
     void load();
   };
 
-  const shown = useMemo(() => rows.filter((row) => orderInTab(row, tab) && orderMatches(row, query, t)), [rows, tab, query, t]);
+  const shown = useMemo(
+    () => rows.filter((row) => orderInTab(row, tab, { driverTabs: true }) && orderMatches(row, query, t)),
+    [rows, tab, query, t]
+  );
 
   const rowActions = (row: OrderListRow) => (
     <Space size={4} wrap>

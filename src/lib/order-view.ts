@@ -42,6 +42,7 @@ export const DRIVER_NODE_TABS = [
   { key: "all", labelKey: "tab.all" },
   { key: "quoted", labelKey: "tab.quoted" },
   { key: "pickup", labelKey: "tab.pickup" },
+  { key: "active", labelKey: "tab.active" },
   { key: "transit", labelKey: "tab.transit" },
   { key: "delivered", labelKey: "tab.delivered" },
   { key: "done", labelKey: "tab.done" },
@@ -51,6 +52,7 @@ export const DRIVER_NODE_TABS = [
 export const TASK_NODE_TABS = [
   { key: "all", labelKey: "tab.all" },
   { key: "pickup", labelKey: "tab.pickup" },
+  { key: "active", labelKey: "tab.active" },
   { key: "transit", labelKey: "tab.transit" },
   { key: "delivered", labelKey: "tab.delivered" },
 ];
@@ -65,10 +67,23 @@ const TAB_STATUS: Record<string, string[]> = {
   closed: ["CANCELLED", "FAILED", "REJECTED"],
 };
 
-export function orderInTab(row: OrderListRow, tab: string) {
+function isGoingPickupStage(stage?: string | null) {
+  return stage === "going_pickup" || stage === "issue";
+}
+
+export function orderInTab(row: OrderListRow, tab: string, opts?: { driverTabs?: boolean }) {
   if (!tab || tab === "all") return true;
   if (tab === "quoted") {
     return !!row.myBidPriceVnd && ["OPEN", "PENDING_CONFIRM", "PENDING_AUDIT", "LOCKED"].includes(row.status);
+  }
+  // 司机端：待接货 / 进行中 按 driverStage 分流（不新增 OrderStatus）
+  if (opts?.driverTabs) {
+    if (tab === "pickup") {
+      return ["PENDING_EXECUTION", "MATCHED"].includes(row.status) && !isGoingPickupStage(row.driverStage);
+    }
+    if (tab === "active") {
+      return row.status === "PENDING_EXECUTION" && isGoingPickupStage(row.driverStage);
+    }
   }
   return (TAB_STATUS[tab] || []).includes(row.status);
 }
@@ -76,7 +91,10 @@ export function orderInTab(row: OrderListRow, tab: string) {
 export function displayStatus(row: OrderListRow, t: (key: string, fallback?: string) => string) {
   if (row.myBidPriceVnd && ["OPEN", "LOCKED", "PENDING_AUDIT"].includes(row.status)) return t("order.quoted", "已报价");
   if (row.myBidPriceVnd && row.status === "PENDING_CONFIRM") return t("order.quoted_wait", "已报价 · 待客户确认");
-  return statusLabel(row.status, t);
+  const base = statusLabel(row.status, t);
+  if (!row.driverStage) return base;
+  const stage = t(`stage.${row.driverStage}`, row.driverStage);
+  return `${base} · ${stage}`;
 }
 
 export function includesText(value: unknown, query?: string) {

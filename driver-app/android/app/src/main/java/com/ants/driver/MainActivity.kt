@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -35,10 +36,23 @@ class MainActivity : Activity() {
         webView.settings.databaseEnabled = true
         webView.settings.allowFileAccess = true
         webView.settings.allowContentAccess = true
+        webView.settings.setGeolocationEnabled(true)
         val agent = webView.settings.userAgentString
-        webView.settings.userAgentString = "$agent ANTSDriver/1.3-${BuildConfig.APP_MODE}"
+        webView.settings.userAgentString = "$agent ANTSDriver/1.4-${BuildConfig.APP_MODE}"
         webView.addJavascriptInterface(ShellBridge(this), "AntsBridge")
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?
+            ) {
+                val allow = hasLocationPermission()
+                callback?.invoke(origin, allow, false)
+                if (!allow && !pendingStart) {
+                    pendingStart = true
+                    beginReporting()
+                }
+            }
+
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
@@ -167,7 +181,13 @@ class MainActivity : Activity() {
               platform: 'android',
               appMode: '${BuildConfig.APP_MODE}',
               setStatus: function(text) { AntsBridge.setStatus(String(text || '')); },
-              start: function() { AntsBridge.start(); }
+              start: function() { AntsBridge.start(); },
+              lastLocation: function() {
+                try {
+                  var raw = AntsBridge.lastLocation();
+                  return raw ? JSON.parse(raw) : null;
+                } catch (e) { return null; }
+              }
             };
             window.DriverShell.appMode = '${BuildConfig.APP_MODE}';
         """
