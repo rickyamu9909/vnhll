@@ -272,15 +272,19 @@ export default function DriverOrderDetail() {
               ? [
                   {
                     label: t("order.status", "状态"),
-                    children: statusLabel(order.status, t) + (order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : ""),
+                    children: order.driverStage
+                      ? stageLabel(order.driverStage, t)
+                      : statusLabel(order.status, t),
                   },
                 ]
               : [
                   {
                     label: t("order.status", "状态"),
-                    children:
-                      (order.myBidPriceVnd && order.status === "OPEN" ? t("order.quoted", "已报价") : statusLabel(order.status, t)) +
-                      (order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : ""),
+                    children: order.driverStage
+                      ? stageLabel(order.driverStage, t)
+                      : order.myBidPriceVnd && order.status === "OPEN"
+                        ? t("order.quoted", "已报价")
+                        : statusLabel(order.status, t),
                   },
                   {
                     label: t("order.path", "路径"),

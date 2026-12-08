@@ -91,13 +91,12 @@ export function orderInTab(row: OrderListRow, tab: string, opts?: { driverTabs?:
   return (TAB_STATUS[tab] || []).includes(row.status);
 }
 
+/** 有履约节点时只显示最新节点（如「前往提货」），不再叠「待执行 · 前往提货」 */
 export function displayStatus(row: OrderListRow, t: (key: string, fallback?: string) => string) {
   if (row.myBidPriceVnd && ["OPEN", "LOCKED", "PENDING_AUDIT"].includes(row.status)) return t("order.quoted", "已报价");
   if (row.myBidPriceVnd && row.status === "PENDING_CONFIRM") return t("order.quoted_wait", "已报价 · 待客户确认");
-  const base = statusLabel(row.status, t);
-  if (!row.driverStage) return base;
-  const stage = t(`stage.${row.driverStage}`, row.driverStage);
-  return `${base} · ${stage}`;
+  if (row.driverStage) return t(`stage.${row.driverStage}`, row.driverStage);
+  return statusLabel(row.status, t);
 }
 
 export function includesText(value: unknown, query?: string) {

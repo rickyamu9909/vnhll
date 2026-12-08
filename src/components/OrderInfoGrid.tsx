@@ -87,7 +87,7 @@ export function OrderInfoGrid({
 
       {showStatus ? (
         <Item label={t("order.status", "状态")}>
-          {(order.status ? statusLabel(order.status, t) : "-") + (order.driverStage ? ` · ${stageLabel(order.driverStage, t)}` : "")}
+          {order.driverStage ? stageLabel(order.driverStage, t) : order.status ? statusLabel(order.status, t) : "-"}
         </Item>
       ) : null}
 

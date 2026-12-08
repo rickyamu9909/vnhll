@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Alert, Button, Modal, Space, Typography } from "antd";
 import { useI18n } from "@/components/I18nProvider";
 import { apiFetch } from "@/lib/client";
@@ -12,7 +13,6 @@ type Props = {
   destAddress: string;
   title: string;
   autoStart?: boolean;
-  /** 受控展开（用于提货/送货互斥） */
   expanded?: boolean;
   onExpandedChange?: (open: boolean) => void;
 };
@@ -27,6 +27,12 @@ type NavRouteData = {
 
 function leafletGlobal() {
   return (window as unknown as { L?: unknown }).L as any;
+}
+
+function isNativeApp() {
+  if (typeof window === "undefined") return false;
+  const shell = (window as Window & { DriverShell?: { isNative?: boolean } }).DriverShell;
+  return !!shell?.isNative;
 }
 
 function loadLeaflet(): Promise<any> {
@@ -67,6 +73,7 @@ export function DriverNavMap({
 }: Props) {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<any>(null);
   const [error, setError] = useState("");
   const [warn, setWarn] = useState("");
   const [innerOpen, setInnerOpen] = useState(autoStart);
@@ -81,8 +88,15 @@ export function DriverNavMap({
   const [tileFail, setTileFail] = useState(false);
   const [mapReady, setMapReady] = useState(false);
   const [follow, setFollow] = useState(true);
+  const [native, setNative] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const followRef = useRef(true);
   followRef.current = follow;
+
+  useEffect(() => {
+    setMounted(true);
+    setNative(isNativeApp());
+  }, []);
 
   useEffect(() => {
     if (!open) {
@@ -91,10 +105,11 @@ export function DriverNavMap({
     }
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const id = window.requestAnimationFrame(() => setMapReady(true));
+    // 等全屏 DOM 与 flex 尺寸就绪后再初始化 Leaflet，避免黑屏/小方块
+    const id = window.setTimeout(() => setMapReady(true), 80);
     return () => {
       document.body.style.overflow = prev;
-      window.cancelAnimationFrame(id);
+      window.clearTimeout(id);
     };
   }, [open]);
 
@@ -108,6 +123,7 @@ export function DriverNavMap({
     let lastRouteAt = 0;
     let lastRouteFrom: { lat: number; lng: number } | null = null;
     let routeBusy = false;
+    let resizeObs: ResizeObserver | null = null;
 
     (async () => {
       try {
@@ -115,7 +131,14 @@ export function DriverNavMap({
         if (cancelled || !ref.current) return;
         const dest = destLat != null && destLng != null ? { lat: destLat, lng: destLng } : null;
         const center = dest && inVietnamBBox(dest.lat, dest.lng) ? [dest.lat, dest.lng] : [10.77, 106.7];
-        map = L.map(ref.current, { preferCanvas: true, zoomControl: false, attributionControl: true }).setView(center, 15);
+
+        // 强制容器占满：Leaflet 依赖 offsetWidth/Height
+        const el = ref.current;
+        el.style.width = "100%";
+        el.style.height = "100%";
+
+        map = L.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true }).setView(center, 15);
+        mapRef.current = map;
         attachBaseTiles(L, map, () => setTileFail(true));
         if (dest) {
           L.marker([dest.lat, dest.lng], {
@@ -128,8 +151,22 @@ export function DriverNavMap({
           }).addTo(map);
         }
         map.on("dragstart", () => setFollow(false));
-        window.setTimeout(() => map.invalidateSize(), 80);
-        window.setTimeout(() => map.invalidateSize(), 320);
+
+        const refreshSize = () => {
+          try {
+            map.invalidateSize({ animate: false });
+          } catch {
+            /* ignore */
+          }
+        };
+        refreshSize();
+        window.setTimeout(refreshSize, 100);
+        window.setTimeout(refreshSize, 300);
+        window.setTimeout(refreshSize, 600);
+        if (typeof ResizeObserver !== "undefined") {
+          resizeObs = new ResizeObserver(() => refreshSize());
+          resizeObs.observe(el);
+        }
 
         const applyRoute = (from: { lat: number; lng: number }, data: NavRouteData) => {
           const latlngs = data.coordinates?.length
@@ -202,9 +239,10 @@ export function DriverNavMap({
             }).addTo(map);
             if (dest) void drawRoute(here, dest, true);
             map.setView([here.lat, here.lng], 16);
+            refreshSize();
           } else {
             meMarker.setLatLng([here.lat, here.lng]);
-            if (followRef.current) map.panTo([here.lat, here.lng], { animate: true, duration: 0.4 });
+            if (followRef.current) map.panTo([here.lat, here.lng], { animate: true, duration: 0.35 });
             if (dest) void drawRoute(here, dest, false);
           }
         };
@@ -269,8 +307,10 @@ export function DriverNavMap({
 
     return () => {
       cancelled = true;
+      resizeObs?.disconnect();
       if (watchId) navigator.geolocation.clearWatch(watchId);
       if (map) map.remove();
+      mapRef.current = null;
     };
   }, [open, mapReady, destLat, destLng, destAddress, title, t]);
 
@@ -285,10 +325,12 @@ export function DriverNavMap({
   const openGoogleMaps = () => {
     Modal.confirm({
       title: t("nav.google_confirm_title", "打开谷歌地图？"),
-      content: t(
-        "nav.google_confirm_body",
-        "跳转到谷歌地图后，本页位置上报会暂停。导航结束后请返回本页，上报会自动恢复。"
-      ),
+      content: native
+        ? t("nav.google_confirm_body_native", "将打开谷歌地图导航。ANTS App 后台仍会继续上报位置（通知栏可停止）。")
+        : t(
+            "nav.google_confirm_body",
+            "跳转到谷歌地图后，本页位置上报会暂停。导航结束后请返回本页，上报会自动恢复。"
+          ),
       okText: t("nav.google_confirm_ok", "仍要打开"),
       cancelText: t("action.cancel", "取消"),
       onOk: () => {
@@ -296,6 +338,69 @@ export function DriverNavMap({
       },
     });
   };
+
+  const fullscreen =
+    open && mounted
+      ? createPortal(
+          <div className="ants-nav-fullscreen" role="dialog" aria-modal="true">
+            <div className="ants-nav-hud">
+              <div className="ants-nav-hud-main">
+                <Typography.Text strong style={{ color: "#fff", fontSize: 16 }}>
+                  {t("nav.opening", "导航中：当前位置 → {dest}").replace("{dest}", title)}
+                </Typography.Text>
+                <Typography.Text style={{ color: "#bfdbfe", display: "block", marginTop: 4 }}>
+                  {eta || t("nav.locating", "正在获取当前位置并规划到{dest}…").replace("{dest}", title)}
+                </Typography.Text>
+                {speedText ? (
+                  <Typography.Text style={{ color: "#86efac", display: "block", marginTop: 2 }}>{speedText}</Typography.Text>
+                ) : null}
+              </div>
+              <Space wrap>
+                <Button
+                  size="small"
+                  type={follow ? "primary" : "default"}
+                  onClick={() => {
+                    setFollow(true);
+                    if (pos && mapRef.current) mapRef.current.setView([pos.lat, pos.lng], 16);
+                  }}
+                >
+                  {t("nav.follow", "跟车")}
+                </Button>
+                <Button size="small" onClick={openGoogleMaps}>
+                  {t("nav.google", "用谷歌地图打开")}
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  onClick={() => {
+                    setOpen(false);
+                    setEta("");
+                    setSpeedText("");
+                  }}
+                >
+                  {t("nav.collapse", "收起")}
+                </Button>
+              </Space>
+            </div>
+            {error ? <Alert type="warning" showIcon message={error} className="ants-nav-alert" /> : null}
+            {warn ? <Alert type="info" showIcon message={warn} className="ants-nav-alert" /> : null}
+            {tileFail ? (
+              <Alert type="warning" showIcon message={t("track.tile_fail", "底图加载失败，已切换备用图层")} className="ants-nav-alert" />
+            ) : null}
+            <div className="ants-nav-map-wrap">
+              <div ref={ref} className="ants-nav-map" />
+            </div>
+            <div className="ants-nav-footer">
+              <Typography.Text style={{ color: "#e2e8f0", fontSize: 12 }}>
+                {native
+                  ? t("nav.report_tip_native", "ANTS App 后台持续上报位置；打开谷歌地图导航不会中断上报（可在通知栏停止）。")
+                  : t("nav.report_tip", "页内导航可继续位置上报；跳到谷歌地图或切走浏览器后，上报会暂停，请尽快回到本页。")}
+              </Typography.Text>
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
 
   return (
     <div style={{ marginTop: 12 }}>
@@ -316,63 +421,7 @@ export function DriverNavMap({
           {t("nav.google", "用谷歌地图打开")}
         </Button>
       </Space>
-
-      {open ? (
-        <div className="ants-nav-fullscreen" role="dialog" aria-modal="true">
-          <div className="ants-nav-hud">
-            <div className="ants-nav-hud-main">
-              <Typography.Text strong style={{ color: "#fff", fontSize: 16 }}>
-                {t("nav.opening", "导航中：当前位置 → {dest}").replace("{dest}", title)}
-              </Typography.Text>
-              <Typography.Text style={{ color: "#bfdbfe", display: "block", marginTop: 4 }}>
-                {eta || t("nav.locating", "正在获取当前位置并规划到{dest}…").replace("{dest}", title)}
-              </Typography.Text>
-              {speedText ? (
-                <Typography.Text style={{ color: "#86efac", display: "block", marginTop: 2 }}>{speedText}</Typography.Text>
-              ) : null}
-            </div>
-            <Space wrap>
-              <Button
-                size="small"
-                type={follow ? "primary" : "default"}
-                onClick={() => {
-                  setFollow(true);
-                  if (pos) {
-                    /* map recenter via follow on next tick */
-                  }
-                }}
-              >
-                {t("nav.follow", "跟车")}
-              </Button>
-              <Button size="small" onClick={openGoogleMaps}>
-                {t("nav.google", "用谷歌地图打开")}
-              </Button>
-              <Button
-                size="small"
-                danger
-                onClick={() => {
-                  setOpen(false);
-                  setEta("");
-                  setSpeedText("");
-                }}
-              >
-                {t("nav.collapse", "收起")}
-              </Button>
-            </Space>
-          </div>
-          {error ? <Alert type="warning" showIcon message={error} className="ants-nav-alert" /> : null}
-          {warn ? <Alert type="info" showIcon message={warn} className="ants-nav-alert" /> : null}
-          {tileFail ? (
-            <Alert type="warning" showIcon message={t("track.tile_fail", "底图加载失败，已切换备用图层")} className="ants-nav-alert" />
-          ) : null}
-          <div ref={ref} className="ants-nav-map" />
-          <div className="ants-nav-footer">
-            <Typography.Text style={{ color: "#e2e8f0", fontSize: 12 }}>
-              {t("nav.report_tip", "页内导航可继续位置上报；跳到谷歌地图或切走浏览器后，上报会暂停，请尽快回到本页。")}
-            </Typography.Text>
-          </div>
-        </div>
-      ) : null}
+      {fullscreen}
     </div>
   );
 }
