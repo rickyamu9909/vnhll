@@ -49,12 +49,15 @@ export const DRIVER_NODE_TABS = [
   { key: "closed", labelKey: "tab.closed" },
 ];
 
+/** 子账号任务：与主账号状态 Tab 一致，但不含「已报价」 */
 export const TASK_NODE_TABS = [
   { key: "all", labelKey: "tab.all" },
   { key: "pickup", labelKey: "tab.pickup" },
   { key: "active", labelKey: "tab.active" },
   { key: "transit", labelKey: "tab.transit" },
   { key: "delivered", labelKey: "tab.delivered" },
+  { key: "done", labelKey: "tab.done" },
+  { key: "closed", labelKey: "tab.closed" },
 ];
 
 const TAB_STATUS: Record<string, string[]> = {

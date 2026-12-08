@@ -1,6 +1,16 @@
 import { OrderStatus } from "@prisma/client";
 import { prisma } from "./prisma";
-import { haversineKm, historyTrailPolyline, navRouteCached, routePolyline, truckDurationMin, validVnCoord } from "./geo";
+import {
+  angleDiffDeg,
+  bearingDeg,
+  blendDurationMin,
+  haversineKm,
+  historyTrailPolyline,
+  navRouteCached,
+  routePolyline,
+  truckDurationMin,
+  validVnCoord,
+} from "./geo";
 import { ensureOrderCoords } from "./order-geo";
 import { TRACK_START_STAGES, cleanRecordedAt, cleanSpeed, cleanStatusText, shareOnForStatus, trackFreshness } from "./track";
 
@@ -169,8 +179,95 @@ export async function saveTrackReports(
       },
     });
     saved += 1;
+    await maybeAutoPickAfterReport(orderId, coord).catch(() => undefined);
   }
   return { saved, rejected };
+}
+
+const PICKUP_GEOFENCE_KM = 0.5;
+const PICKUP_AUTO_PICK_MS = 2 * 60 * 60 * 1000;
+const HEADING_TO_DEST_MAX_DEG = 70;
+
+/** 提货点 500m 内满 2 小时，且近期行驶朝向送货点 → 系统自动已提货（无需照片） */
+export async function maybeAutoPickAfterReport(orderId: string, here: { lat: number; lng: number }) {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: {
+      id: true,
+      status: true,
+      driverStage: true,
+      pickupNearSince: true,
+      originLat: true,
+      originLng: true,
+      destLat: true,
+      destLng: true,
+    },
+  });
+  if (!order) return false;
+  if (order.status !== OrderStatus.PENDING_EXECUTION && order.status !== OrderStatus.MATCHED) return false;
+  if (order.driverStage !== "going_pickup" && order.driverStage !== "issue") return false;
+  if (order.originLat == null || order.originLng == null || order.destLat == null || order.destLng == null) return false;
+
+  const origin = { lat: order.originLat, lng: order.originLng };
+  const dest = { lat: order.destLat, lng: order.destLng };
+  const nearPickup = haversineKm(here, origin) <= PICKUP_GEOFENCE_KM;
+
+  if (!nearPickup) {
+    if (order.pickupNearSince) {
+      await prisma.order.update({ where: { id: orderId }, data: { pickupNearSince: null } });
+    }
+    return false;
+  }
+
+  if (!order.pickupNearSince) {
+    await prisma.order.update({ where: { id: orderId }, data: { pickupNearSince: new Date() } });
+    return false;
+  }
+
+  if (Date.now() - order.pickupNearSince.getTime() < PICKUP_AUTO_PICK_MS) return false;
+
+  const recent = await prisma.orderTrackPoint.findMany({
+    where: { orderId, recordedAt: { gte: new Date(Date.now() - 20 * 60000) } },
+    orderBy: { recordedAt: "asc" },
+    take: 40,
+    select: { lat: true, lng: true },
+  });
+  if (recent.length < 2) return false;
+  const from = recent[0];
+  const to = recent[recent.length - 1];
+  if (haversineKm(from, to) < 0.08) return false; // 近 20 分钟几乎没动，不算「往送货走」
+  const moveBearing = bearingDeg(from, to);
+  const toDestBearing = bearingDeg(here, dest);
+  if (angleDiffDeg(moveBearing, toDestBearing) > HEADING_TO_DEST_MAX_DEG) return false;
+
+  const { setDriverStage } = await import("./market");
+  await setDriverStage(orderId, null, "picked", undefined, { systemAuto: true });
+  return true;
+}
+
+/** cron：扫描围栏超时候选（补漏未走上报路径的情况） */
+export async function sweepAutoPickCandidates() {
+  const cutoff = new Date(Date.now() - PICKUP_AUTO_PICK_MS);
+  const rows = await prisma.order.findMany({
+    where: {
+      status: { in: [OrderStatus.PENDING_EXECUTION, OrderStatus.MATCHED] },
+      driverStage: { in: ["going_pickup", "issue"] },
+      pickupNearSince: { lte: cutoff },
+      originLat: { not: null },
+      destLat: { not: null },
+    },
+    select: { id: true },
+    take: 50,
+  });
+  for (const row of rows) {
+    const latest = await prisma.orderTrackPoint.findFirst({
+      where: { orderId: row.id },
+      orderBy: { recordedAt: "desc" },
+      select: { lat: true, lng: true },
+    });
+    if (!latest) continue;
+    await maybeAutoPickAfterReport(row.id, latest).catch(() => undefined);
+  }
 }
 
 /** 外勤跟踪链接：仅允许写入该 token 对应订单 */
@@ -231,6 +328,7 @@ export async function saveCrewTrackReports(
       },
     });
     saved += 1;
+    await maybeAutoPickAfterReport(orderId, coord).catch(() => undefined);
   }
   return { saved, rejected };
 }
@@ -303,36 +401,64 @@ export async function readOrderTrack(orderId: string) {
   const origin = order.originLat != null && order.originLng != null ? { lat: order.originLat, lng: order.originLng } : null;
   const dest = order.destLat != null && order.destLng != null ? { lat: order.destLat, lng: order.destLng } : null;
   const ended = ENDED_FOR_ETA.includes(order.status) || order.driverStage === "delivered";
-  const beforePickup = !order.driverStage || order.driverStage === "going_pickup";
-  const target = beforePickup ? origin : dest;
+  // 待执行/已接单：ETA 目标为提货点；运输中及之后为目标地（按当前位置实时重算）
+  const stillBeforePickup = order.status === OrderStatus.PENDING_EXECUTION || order.status === OrderStatus.MATCHED;
+  const target = stillBeforePickup ? origin : dest;
   const vehicle = latest && validVnCoord(latest.lat, latest.lng) ? { lat: latest.lat, lng: latest.lng } : null;
 
-  const [navPolyline, trail, remaining] = await Promise.all([
+  const [navPolyline, trail, remaining, legAfterPickup] = await Promise.all([
     origin && dest ? routePolyline(origin, dest) : Promise.resolve(null),
     historyTrailPolyline(plausible.map((p) => ({ lat: p.lat, lng: p.lng }))),
     !ended && vehicle && target ? navRouteCached(vehicle, target) : Promise.resolve(null),
+    !ended && stillBeforePickup && origin && dest ? navRouteCached(origin, dest) : Promise.resolve(null),
   ]);
   const remainingRoute = remaining && !("error" in remaining) ? remaining : null;
+  const legRoute = legAfterPickup && !("error" in legAfterPickup) ? legAfterPickup : null;
 
   let eta: TrackEta | null = null;
   if (!ended && remainingRoute && latest) {
+    const speed = latest.speedKmh;
+    const remainMin = blendDurationMin(remainingRoute.distanceKm, remainingRoute.durationMin, speed);
     const base = Math.max(Date.now(), latest.recordedAt.getTime());
-    const etaMs = base + remainingRoute.durationMin * 60000;
-    const legMin = beforePickup && order.routeDistanceKm ? truckDurationMin(order.routeDistanceKm) : null;
+    const etaMs = base + remainMin * 60000;
+    const legMin = stillBeforePickup
+      ? legRoute
+        ? blendDurationMin(legRoute.distanceKm, legRoute.durationMin, speed)
+        : order.routeDistanceKm
+          ? truckDurationMin(order.routeDistanceKm)
+          : null
+      : null;
     eta = {
-      target: beforePickup ? "pickup" : "dest",
+      target: stillBeforePickup ? "pickup" : "dest",
       basis: "live",
       remainingKm: remainingRoute.distanceKm,
-      remainingMin: remainingRoute.durationMin,
+      remainingMin: remainMin,
       etaAt: new Date(etaMs).toISOString(),
-      destEtaAt: beforePickup ? (legMin ? new Date(etaMs + legMin * 60000).toISOString() : null) : new Date(etaMs).toISOString(),
-      source: remainingRoute.source === "straight" ? "straight" : "osrm",
+      destEtaAt: stillBeforePickup ? (legMin != null ? new Date(etaMs + legMin * 60000).toISOString() : null) : new Date(etaMs).toISOString(),
+      source: remainingRoute.source === "straight" || remainingRoute.source === "cache" ? remainingRoute.source : "osrm",
+    };
+  } else if (!ended && vehicle && target) {
+    // 有车位置但路网失败：按当前位置直线估算，禁止回退成接单时整段计划里程
+    const km = Math.round(haversineKm(vehicle, target) * 1.3 * 10) / 10;
+    const remainMin = blendDurationMin(km, truckDurationMin(km), latest?.speedKmh);
+    const etaMs = Date.now() + remainMin * 60000;
+    const legKm = stillBeforePickup && origin && dest ? Math.round(haversineKm(origin, dest) * 1.3 * 10) / 10 : null;
+    const legMin = legKm != null ? truckDurationMin(legKm) : null;
+    eta = {
+      target: stillBeforePickup ? "pickup" : "dest",
+      basis: "live",
+      remainingKm: km,
+      remainingMin: remainMin,
+      etaAt: new Date(etaMs).toISOString(),
+      destEtaAt: stillBeforePickup && legMin != null ? new Date(etaMs + legMin * 60000).toISOString() : new Date(etaMs).toISOString(),
+      source: "straight",
     };
   } else if (!ended && order.routeDistanceKm) {
-    const start = beforePickup ? Math.max(Date.now(), order.pickupAt.getTime()) : Date.now();
+    // 尚无有效定位：仅作计划兜底，并标明 basis=plan
+    const start = Date.now();
     const planMin = truckDurationMin(order.routeDistanceKm);
     eta = {
-      target: "dest",
+      target: stillBeforePickup ? "pickup" : "dest",
       basis: "plan",
       remainingKm: order.routeDistanceKm,
       remainingMin: planMin,

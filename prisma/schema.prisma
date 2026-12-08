@@ -238,6 +238,8 @@ model Order {
   trackShareOn      Boolean     @default(false)
   /// 首次开启轨迹上报时间；用于超过 3 天自动关闭
   trackShareStartedAt DateTime?
+  /// 进入提货点 500m 围栏的起始时间；用于超时自动已提货
+  pickupNearSince   DateTime?
   driverStage       String?
   /// 外勤司机跟踪页 token（无登录、无价格）
   crewTrackToken    String?     @unique

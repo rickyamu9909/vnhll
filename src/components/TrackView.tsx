@@ -63,6 +63,7 @@ type LeafletMap = {
   fitBounds: (bounds: unknown, options?: object) => void;
   remove: () => void;
   invalidateSize: () => void;
+  getZoom?: () => number;
 };
 
 declare global {
@@ -169,6 +170,7 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
   const [tileFailed, setTileFailed] = useState(false);
   const [navHint, setNavHint] = useState("");
   const [purging, setPurging] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const mapNode = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const LRef = useRef<LeafletNS | null>(null);
@@ -195,12 +197,24 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
       else setData(res.data);
     };
     load();
-    const timer = window.setInterval(load, 45000);
+    // 全屏跟车时 10s 刷新；普通页 45s
+    const timer = window.setInterval(load, fullscreen ? 10000 : 45000);
     return () => {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [apiUrl, t]);
+  }, [apiUrl, t, fullscreen]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const id = window.setTimeout(() => mapRef.current?.invalidateSize(), 120);
+    return () => {
+      document.body.style.overflow = prev;
+      window.clearTimeout(id);
+    };
+  }, [fullscreen]);
 
   useEffect(() => {
     if (!mapNode.current || !data) return;
@@ -216,7 +230,7 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
     const trailKey = history?.length || points.length;
     const latestKey = data.latest ? `${data.latest.lat.toFixed(4)},${data.latest.lng.toFixed(4)}` : "";
     const remainingKey = data.remainingPolyline?.length ? `${data.remainingPolyline[0]?.join(",")}:${data.remainingPolyline.length}` : "";
-    const builtKey = `${data.orderNo}:${origin?.lat},${origin?.lng}:${dest?.lat},${dest?.lng}:${data.navPolyline?.length || 0}:${trailKey}:${data.historySource || ""}:${remainingKey}`;
+    const builtKey = `${fullscreen ? "fs" : "n"}:${data.orderNo}:${origin?.lat},${origin?.lng}:${dest?.lat},${dest?.lng}:${data.navPolyline?.length || 0}:${trailKey}:${data.historySource || ""}:${remainingKey}`;
 
     (async () => {
       try {
@@ -335,6 +349,10 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
         const vehicle = rawVehicle && inVietnam(rawVehicle) ? rawVehicle : null;
         if (vehicle) {
           const statusText = localizeStatusText(vehicle.statusText, t);
+          const speedLine =
+            vehicle.speedKmh != null && Number.isFinite(vehicle.speedKmh)
+              ? `${Math.round(vehicle.speedKmh)} ${t("track.speed_unit", "km/h")}`
+              : "";
           const heading =
             data.eta?.target === "pickup"
               ? t("track.to_pickup", "正在前往提货点")
@@ -343,7 +361,7 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
                 : "";
           const etaLine =
             data.eta?.basis === "live" && data.eta.etaAt ? t("track.eta_short", "预计 {time} 到达").replace("{time}", etaClock(data.eta.etaAt)) : "";
-          const destLine = [heading, etaLine].filter(Boolean).join("<br/>");
+          const destLine = [speedLine, heading, etaLine].filter(Boolean).join("<br/>");
           const icon = L.divIcon({
             className: "",
             html: truckIconHtml(statusText, destLine),
@@ -362,6 +380,10 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
           overlaysRef.current.truck.remove();
           overlaysRef.current.truck = undefined;
         }
+        // 全屏模式：跟车视角，不反复 fitBounds
+        if (fullscreen && vehicle) {
+          map.setView([vehicle.lat, vehicle.lng], Math.max(map.getZoom?.() || 14, 14));
+        }
         void latestKey;
       } catch {
         setTileFailed(true);
@@ -371,7 +393,7 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
     return () => {
       cancelled = true;
     };
-  }, [data, t]);
+  }, [data, t, fullscreen]);
 
   useEffect(() => {
     return () => {
@@ -404,6 +426,11 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
           </Descriptions.Item>
           <Descriptions.Item label={t("track.text", "文字状态")}>
             {data?.latest ? localizeStatusText(data.latest.statusText, t) : "-"}
+          </Descriptions.Item>
+          <Descriptions.Item label={t("track.speed", "速度")}>
+            {data?.latest?.speedKmh != null && Number.isFinite(data.latest.speedKmh)
+              ? `${Math.round(data.latest.speedKmh)} ${t("track.speed_unit", "km/h")}`
+              : "-"}
           </Descriptions.Item>
           <Descriptions.Item label={t("track.points", "有效点数")}>
             {data?.pointStats
@@ -468,11 +495,37 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
           </Typography.Text>
         ) : null}
       </Card>
-      <Card title={t("track.map", "轨迹地图")} style={{ marginBottom: 12 }} size="small">
+      <Card
+        title={t("track.map", "轨迹地图")}
+        style={{ marginBottom: 12 }}
+        size="small"
+        extra={
+          <Button size="small" type="primary" onClick={() => setFullscreen(true)}>
+            {t("track.live_fullscreen", "全屏实时轨迹")}
+          </Button>
+        }
+      >
         {navHint ? (
           <Alert type={data?.historyPolyline?.length || data?.navSource === "osrm" ? "success" : "warning"} showIcon style={{ marginBottom: 8 }} message={navHint} />
         ) : null}
-        <div ref={mapNode} className="track-map" style={{ height: 420, borderRadius: 8, background: "#e8eef6" }} />
+        <div className={fullscreen ? "ants-track-fullscreen" : undefined}>
+          {fullscreen ? (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 12px", background: "#0f172a" }}>
+              <Typography.Text style={{ color: "#fff" }}>
+                {data?.orderNo || t("track.title", "查看轨迹")}
+                {data?.eta?.remainingKm != null
+                  ? ` · ${t("track.remain_val", "约 {km} 公里 · {time}")
+                      .replace("{km}", String(Math.round(data.eta.remainingKm * 10) / 10))
+                      .replace("{time}", durationText(data.eta.remainingMin || 0, t))}`
+                  : ""}
+              </Typography.Text>
+              <Button size="small" danger onClick={() => setFullscreen(false)}>
+                {t("track.exit_fullscreen", "退出全屏")}
+              </Button>
+            </div>
+          ) : null}
+          <div ref={mapNode} className="track-map" style={{ height: fullscreen ? undefined : 420, borderRadius: fullscreen ? 0 : 8, background: "#e8eef6" }} />
+        </div>
         {tileFailed ? (
           <Typography.Text type="secondary" style={{ display: "block", marginTop: 8 }}>
             {t("track.sketch", "底图加载异常时仍可查看上方信息与上报记录")}
@@ -491,6 +544,13 @@ export function TrackView({ apiUrl, backHref }: { apiUrl: string; backHref: stri
               title: t("track.text", "文字状态"),
               dataIndex: "statusText",
               render: (value: string) => localizeStatusText(value, t),
+            },
+            {
+              title: t("track.speed", "速度"),
+              dataIndex: "speedKmh",
+              width: 100,
+              render: (value: number | null | undefined) =>
+                value != null && Number.isFinite(value) ? `${Math.round(value)} ${t("track.speed_unit", "km/h")}` : "-",
             },
             {
               title: t("track.coord", "坐标"),

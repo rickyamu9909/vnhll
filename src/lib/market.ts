@@ -428,6 +428,8 @@ async function runSweep() {
   });
 
   await cleanupStaleTrackShare();
+  const { sweepAutoPickCandidates } = await import("./track-store");
+  await sweepAutoPickCandidates();
 }
 
 export async function acceptPathA(orderId: string, userId: string) {
@@ -649,11 +651,11 @@ export async function setDriverStage(
   userId: string | null,
   stageKey: string,
   photos?: unknown,
-  opts?: { crew?: boolean; reason?: string }
+  opts?: { crew?: boolean; reason?: string; systemAuto?: boolean }
 ) {
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order) throw new Error("订单不存在");
-  if (!opts?.crew) {
+  if (!opts?.systemAuto && !opts?.crew) {
     if (!userId || (order.acceptedByUserId !== userId && order.assignedToUserId !== userId)) throw new Error("无权更新该订单");
   }
   const allowed: OrderStatus[] = [OrderStatus.PENDING_EXECUTION, OrderStatus.IN_TRANSIT, OrderStatus.DELIVERED, OrderStatus.MATCHED];
@@ -679,8 +681,12 @@ export async function setDriverStage(
     if (!order.trackShareOn || !order.trackShareStartedAt) trackShareStartedAt = new Date();
   }
   // 车辆异常：不改轨迹开关
-  const notePrefix = opts?.crew ? "外勤司机更新节点" : "司机更新节点";
-  const note = issue ? `${notePrefix}：${label}；原因：${reason}` : `${notePrefix}：${label}`;
+  const notePrefix = opts?.systemAuto ? "系统自动" : opts?.crew ? "外勤司机更新节点" : "司机更新节点";
+  const note = opts?.systemAuto
+    ? `系统自动超时点击已提货：提货点500m内满2小时且行驶方向朝向送货地址（无需上传装车照片）`
+    : issue
+      ? `${notePrefix}：${label}；原因：${reason}`
+      : `${notePrefix}：${label}`;
   const data: Prisma.OrderUpdateInput = {
     driverStage: stageKey,
     status: next,
@@ -688,11 +694,12 @@ export async function setDriverStage(
     statusLogs: { create: { fromStatus: order.status, toStatus: next, note, operatorId: userId } },
   };
   if (trackShareStartedAt !== undefined) data.trackShareStartedAt = trackShareStartedAt;
+  if (stageKey === "picked") data.pickupNearSince = null;
   if (issue) {
     const prev = order.abnormalNote?.trim();
     data.abnormalNote = prev ? `${prev}\n[${new Date().toISOString().slice(0, 16)}] ${reason}` : reason;
   }
-  if (stageKey === "picked") {
+  if (stageKey === "picked" && !opts?.systemAuto) {
     data.pickupPhotos = JSON.stringify(normalizeProofPhotos(photos, "装车照片"));
   }
   if (stageKey === "delivered") {

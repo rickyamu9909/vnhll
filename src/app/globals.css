@@ -338,3 +338,58 @@ a {
     linear-gradient(135deg, #0b6e4f 0%, #083d30 55%, #1b4332 100%);
   color: white;
 }
+
+/* 司机全屏实时导航（类滴滴：跟车 + HUD） */
+.ants-nav-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  background: #0f172a;
+  display: flex;
+  flex-direction: column;
+}
+.ants-nav-hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  padding-top: max(12px, env(safe-area-inset-top));
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.96), rgba(15, 23, 42, 0.82));
+  z-index: 2;
+}
+.ants-nav-hud-main {
+  flex: 1;
+  min-width: 160px;
+}
+.ants-nav-alert {
+  margin: 0 12px 8px;
+  z-index: 2;
+}
+.ants-nav-map {
+  flex: 1;
+  width: 100%;
+  min-height: 240px;
+  z-index: 1;
+}
+.ants-nav-footer {
+  padding: 10px 14px;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  background: rgba(15, 23, 42, 0.92);
+  z-index: 2;
+}
+.ants-track-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+}
+.ants-track-fullscreen .track-map {
+  flex: 1;
+  height: auto !important;
+  min-height: 0;
+  border-radius: 0;
+}

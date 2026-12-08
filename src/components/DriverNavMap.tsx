@@ -77,17 +77,25 @@ export function DriverNavMap({
   };
   const [pos, setPos] = useState<{ lat: number; lng: number } | null>(null);
   const [eta, setEta] = useState("");
+  const [speedText, setSpeedText] = useState("");
   const [tileFail, setTileFail] = useState(false);
   const [mapReady, setMapReady] = useState(false);
+  const [follow, setFollow] = useState(true);
+  const followRef = useRef(true);
+  followRef.current = follow;
 
   useEffect(() => {
     if (!open) {
       setMapReady(false);
       return;
     }
-    // 等 DOM 挂上再标 ready，触发地图初始化
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const id = window.requestAnimationFrame(() => setMapReady(true));
-    return () => window.cancelAnimationFrame(id);
+    return () => {
+      document.body.style.overflow = prev;
+      window.cancelAnimationFrame(id);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -107,11 +115,21 @@ export function DriverNavMap({
         if (cancelled || !ref.current) return;
         const dest = destLat != null && destLng != null ? { lat: destLat, lng: destLng } : null;
         const center = dest && inVietnamBBox(dest.lat, dest.lng) ? [dest.lat, dest.lng] : [10.77, 106.7];
-        map = L.map(ref.current, { preferCanvas: true, zoomControl: true }).setView(center, 12);
+        map = L.map(ref.current, { preferCanvas: true, zoomControl: false, attributionControl: true }).setView(center, 15);
         attachBaseTiles(L, map, () => setTileFail(true));
-        if (dest) L.marker([dest.lat, dest.lng]).addTo(map).bindPopup(destAddress || title);
-        // 移动端布局后需刷新尺寸
+        if (dest) {
+          L.marker([dest.lat, dest.lng], {
+            icon: L.divIcon({
+              className: "",
+              html: `<div style="background:#2563eb;color:#fff;padding:4px 8px;border-radius:8px;font-size:12px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.25);white-space:nowrap">${title}</div>`,
+              iconSize: [1, 1],
+              iconAnchor: [0, 0],
+            }),
+          }).addTo(map);
+        }
+        map.on("dragstart", () => setFollow(false));
         window.setTimeout(() => map.invalidateSize(), 80);
+        window.setTimeout(() => map.invalidateSize(), 320);
 
         const applyRoute = (from: { lat: number; lng: number }, data: NavRouteData) => {
           const latlngs = data.coordinates?.length
@@ -121,8 +139,7 @@ export function DriverNavMap({
                 [dest!.lat, dest!.lng],
               ];
           if (routeLine) map.removeLayer(routeLine);
-          routeLine = L.polyline(latlngs, { color: "#2563eb", weight: 5 }).addTo(map);
-          map.fitBounds(routeLine.getBounds(), { padding: [24, 24] });
+          routeLine = L.polyline(latlngs, { color: "#2563eb", weight: 6, opacity: 0.92 }).addTo(map);
           setWarn("");
           setEta(
             t("nav.eta", "距{dest}约 {km} 公里 · {min} 分钟（越南路况）")
@@ -136,18 +153,11 @@ export function DriverNavMap({
           const now = Date.now();
           const movedKm = lastRouteFrom ? haversineKm(lastRouteFrom, from) : 999;
           if (!force && routeBusy) return;
-          if (!force && now - lastRouteAt < 45000 && movedKm < 0.4) return;
+          if (!force && now - lastRouteAt < 12000 && movedKm < 0.12) return;
 
           if (!inVietnamBBox(from.lat, from.lng) || !inVietnamBBox(to.lat, to.lng)) {
             setWarn(t("nav.gps_vn", "当前定位不在越南境内，已只显示终点标记，请检查手机定位或到现场后再导航。"));
             setEta("");
-            map.fitBounds(
-              L.latLngBounds([
-                [from.lat, from.lng],
-                [to.lat, to.lng],
-              ]),
-              { padding: [40, 40], maxZoom: 8 }
-            );
             return;
           }
 
@@ -176,20 +186,25 @@ export function DriverNavMap({
           }
         };
 
-        const applyHere = (here: { lat: number; lng: number }) => {
+        const applyHere = (here: { lat: number; lng: number }, speedKmh?: number | null) => {
           setPos(here);
           setError("");
+          if (speedKmh != null && Number.isFinite(speedKmh) && speedKmh >= 0) {
+            setSpeedText(`${Math.round(speedKmh)} km/h`);
+          }
           if (!meMarker) {
             meMarker = L.circleMarker([here.lat, here.lng], {
-              radius: 8,
-              color: "#16a34a",
+              radius: 10,
+              color: "#15803d",
               fillColor: "#22c55e",
-              fillOpacity: 0.9,
+              fillOpacity: 1,
+              weight: 3,
             }).addTo(map);
             if (dest) void drawRoute(here, dest, true);
-            else map.setView([here.lat, here.lng], 14);
+            map.setView([here.lat, here.lng], 16);
           } else {
             meMarker.setLatLng([here.lat, here.lng]);
+            if (followRef.current) map.panTo([here.lat, here.lng], { animate: true, duration: 0.4 });
             if (dest) void drawRoute(here, dest, false);
           }
         };
@@ -217,14 +232,15 @@ export function DriverNavMap({
             window.setTimeout(() => {
               if (cancelled) return;
               navigator.geolocation.getCurrentPosition(
-                (p) => applyHere({ lat: p.coords.latitude, lng: p.coords.longitude }),
+                (p) =>
+                  applyHere(
+                    { lat: p.coords.latitude, lng: p.coords.longitude },
+                    Number.isFinite(p.coords.speed) && p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 3.6 : null
+                  ),
                 () => {
                   if (!nativeFallback()) {
                     setError(
-                      t("nav.geo_fail_code", "定位失败（code {code}），请允许位置权限后重试").replace(
-                        "{code}",
-                        String(err.code)
-                      )
+                      t("nav.geo_fail_code", "定位失败（code {code}），请允许位置权限后重试").replace("{code}", String(err.code))
                     );
                   }
                 },
@@ -234,15 +250,17 @@ export function DriverNavMap({
             return;
           }
           if (!nativeFallback()) {
-            setError(
-              t("nav.geo_fail_code", "定位失败（code {code}），请允许位置权限后重试").replace("{code}", String(err.code))
-            );
+            setError(t("nav.geo_fail_code", "定位失败（code {code}），请允许位置权限后重试").replace("{code}", String(err.code)));
           }
         };
         watchId = navigator.geolocation.watchPosition(
-          (p) => applyHere({ lat: p.coords.latitude, lng: p.coords.longitude }),
+          (p) =>
+            applyHere(
+              { lat: p.coords.latitude, lng: p.coords.longitude },
+              Number.isFinite(p.coords.speed) && p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 3.6 : null
+            ),
           onGeoError,
-          { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+          { enableHighAccuracy: true, maximumAge: 4000, timeout: 15000 }
         );
       } catch {
         setError(t("nav.map_fail", "地图加载失败"));
@@ -288,39 +306,71 @@ export function DriverNavMap({
             setError("");
             setWarn("");
             setTileFail(false);
+            setFollow(true);
             setOpen(true);
           }}
         >
-          {open
-            ? t("nav.opening", "导航中：当前位置 → {dest}").replace("{dest}", title)
-            : t("nav.start_to", "从当前位置导航到{dest}").replace("{dest}", title)}
+          {t("nav.start_fullscreen", "全屏导航到{dest}").replace("{dest}", title)}
         </Button>
-        {open ? (
-          <Button onClick={() => setOpen(false)} size="small">
-            {t("nav.collapse", "收起")}
-          </Button>
-        ) : null}
         <Button onClick={openGoogleMaps} style={{ background: "#0ea5e9", borderColor: "#0ea5e9", color: "#fff" }}>
           {t("nav.google", "用谷歌地图打开")}
         </Button>
       </Space>
+
       {open ? (
-        <div style={{ marginTop: 8 }}>
-          {error ? <Alert type="warning" showIcon message={error} style={{ marginBottom: 8 }} /> : null}
-          {warn ? <Alert type="info" showIcon message={warn} style={{ marginBottom: 8 }} /> : null}
-          {tileFail ? <Alert type="warning" showIcon message={t("track.tile_fail", "底图加载失败，已切换备用图层")} style={{ marginBottom: 8 }} /> : null}
-          <Alert
-            type="info"
-            showIcon
-            style={{ marginBottom: 8 }}
-            message={t("nav.report_tip", "页内导航可继续位置上报；跳到谷歌地图或切走浏览器后，上报会暂停，请尽快回到本页。")}
-          />
-          {eta ? (
-            <Typography.Text type="secondary">{eta}</Typography.Text>
-          ) : (
-            <Typography.Text type="secondary">{t("nav.locating", "正在获取当前位置并规划到{dest}…").replace("{dest}", title)}</Typography.Text>
-          )}
-          <div ref={ref} style={{ height: 280, width: "100%", marginTop: 8, borderRadius: 8, border: "1px solid #e2e8f0" }} />
+        <div className="ants-nav-fullscreen" role="dialog" aria-modal="true">
+          <div className="ants-nav-hud">
+            <div className="ants-nav-hud-main">
+              <Typography.Text strong style={{ color: "#fff", fontSize: 16 }}>
+                {t("nav.opening", "导航中：当前位置 → {dest}").replace("{dest}", title)}
+              </Typography.Text>
+              <Typography.Text style={{ color: "#bfdbfe", display: "block", marginTop: 4 }}>
+                {eta || t("nav.locating", "正在获取当前位置并规划到{dest}…").replace("{dest}", title)}
+              </Typography.Text>
+              {speedText ? (
+                <Typography.Text style={{ color: "#86efac", display: "block", marginTop: 2 }}>{speedText}</Typography.Text>
+              ) : null}
+            </div>
+            <Space wrap>
+              <Button
+                size="small"
+                type={follow ? "primary" : "default"}
+                onClick={() => {
+                  setFollow(true);
+                  if (pos) {
+                    /* map recenter via follow on next tick */
+                  }
+                }}
+              >
+                {t("nav.follow", "跟车")}
+              </Button>
+              <Button size="small" onClick={openGoogleMaps}>
+                {t("nav.google", "用谷歌地图打开")}
+              </Button>
+              <Button
+                size="small"
+                danger
+                onClick={() => {
+                  setOpen(false);
+                  setEta("");
+                  setSpeedText("");
+                }}
+              >
+                {t("nav.collapse", "收起")}
+              </Button>
+            </Space>
+          </div>
+          {error ? <Alert type="warning" showIcon message={error} className="ants-nav-alert" /> : null}
+          {warn ? <Alert type="info" showIcon message={warn} className="ants-nav-alert" /> : null}
+          {tileFail ? (
+            <Alert type="warning" showIcon message={t("track.tile_fail", "底图加载失败，已切换备用图层")} className="ants-nav-alert" />
+          ) : null}
+          <div ref={ref} className="ants-nav-map" />
+          <div className="ants-nav-footer">
+            <Typography.Text style={{ color: "#e2e8f0", fontSize: 12 }}>
+              {t("nav.report_tip", "页内导航可继续位置上报；跳到谷歌地图或切走浏览器后，上报会暂停，请尽快回到本页。")}
+            </Typography.Text>
+          </div>
         </div>
       ) : null}
     </div>

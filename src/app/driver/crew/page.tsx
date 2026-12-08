@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Button, Card, Space, Table, Typography, message } from "antd";
+import { Button, Card, Space, Table, Tabs, Typography, message } from "antd";
 import { DriverShell } from "@/components/DriverShell";
 import { orderColumns, orderLink } from "@/components/OrderListBits";
 import { MobileListFooter, OrderResultCards } from "@/components/OrderResultCards";
@@ -9,12 +9,13 @@ import { QueryFields } from "@/components/QueryFields";
 import { apiFetch } from "@/lib/client";
 import { useI18n } from "@/components/I18nProvider";
 import { canReleaseBeforePickup } from "@/lib/market-client";
-import { orderMatches, orderQueryFields, type OrderListRow } from "@/lib/order-view";
+import { TASK_NODE_TABS, orderInTab, orderMatches, orderQueryFields, type OrderListRow } from "@/lib/order-view";
 
 export default function CrewTasksPage() {
   const { t } = useI18n();
   const [rows, setRows] = useState<OrderListRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState("all");
   const [query, setQuery] = useState<Record<string, string>>({});
 
   const load = async () => {
@@ -45,7 +46,10 @@ export default function CrewTasksPage() {
     })();
   };
 
-  const shown = useMemo(() => rows.filter((row) => orderMatches(row, query, t)), [rows, query, t]);
+  const shown = useMemo(
+    () => rows.filter((row) => orderInTab(row, tab, { driverTabs: true }) && orderMatches(row, query, t)),
+    [rows, tab, query, t]
+  );
 
   const rowActions = (row: OrderListRow) => (
     <Space size={8} wrap>
@@ -64,6 +68,7 @@ export default function CrewTasksPage() {
         {t("driver.crew_tasks", "我的任务")}
       </Typography.Title>
       <Card styles={{ body: { padding: 12 } }}>
+        <Tabs activeKey={tab} onChange={setTab} items={TASK_NODE_TABS.map((item) => ({ key: item.key, label: t(item.labelKey) }))} />
         <QueryFields fields={orderQueryFields(t).filter((f) => f.name !== "price")} onSearch={setQuery} />
         <div className="mobile-only-cards">
           <OrderResultCards rows={shown} loading={loading} hidePrice actions={rowActions} />

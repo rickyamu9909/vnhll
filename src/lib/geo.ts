@@ -156,6 +156,28 @@ export function haversineKm(a: Coord, b: Coord) {
   return 2 * radius * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/** 方位角 0–360（正北为 0，顺时针） */
+export function bearingDeg(from: Coord, to: Coord) {
+  const lat1 = (from.lat * Math.PI) / 180;
+  const lat2 = (to.lat * Math.PI) / 180;
+  const dLng = ((to.lng - from.lng) * Math.PI) / 180;
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+export function angleDiffDeg(a: number, b: number) {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
+
+/** 有实时车速时，用路网距离按车速粗调预计耗时（与卡车模型取折中） */
+export function blendDurationMin(distanceKm: number, osrmOrTruckMin: number, speedKmh?: number | null) {
+  if (speedKmh == null || !Number.isFinite(speedKmh) || speedKmh < 8) return osrmOrTruckMin;
+  const bySpeed = Math.max(1, Math.round((distanceKm / speedKmh) * 60));
+  return Math.round(osrmOrTruckMin * 0.55 + bySpeed * 0.45);
+}
+
 /** 旧 5km 硬过滤，主流程勿再用；测试兼容保留 */
 export function matchPair(
   order: { origin?: Coord | null; dest?: Coord | null },

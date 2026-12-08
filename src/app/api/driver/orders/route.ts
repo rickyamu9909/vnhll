@@ -16,13 +16,20 @@ export async function GET(req: NextRequest) {
   const dbUser = await prisma.user.findUnique({ where: { id: user!.id } });
   const isSub = dbUser?.role === "CARRIER_SUB";
   const executing = [OrderStatus.PENDING_EXECUTION, OrderStatus.IN_TRANSIT, OrderStatus.MATCHED, OrderStatus.DELIVERED];
+  const crewStatuses = [
+    ...executing,
+    OrderStatus.COMPLETED,
+    OrderStatus.CANCELLED,
+    OrderStatus.FAILED,
+    OrderStatus.REJECTED,
+  ];
 
   let where: Prisma.OrderWhereInput;
   if (scope === "tasks" || (isSub && (scope === "mine" || scope === "crew"))) {
-    // 子账号：只看分配给自己的任务
+    // 子账号：只看分配给自己的任务（含已完成/已取消，便于 Tab 分流）
     where = {
       assignedToUserId: user!.id,
-      ...(scope === "tasks" || scope === "crew" ? { status: { in: executing } } : {}),
+      ...(scope === "tasks" || scope === "crew" ? { status: { in: crewStatuses } } : {}),
     };
   } else if (scope === "mine") {
     where = {
