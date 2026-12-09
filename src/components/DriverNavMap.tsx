@@ -25,6 +25,10 @@ type NavRouteData = {
   cached?: boolean;
 };
 
+/** 跟车近景（看清路况）；全局概览由用户手动切换 */
+const STREET_ZOOM = 17;
+const STREET_ZOOM_MOVING = 16.5;
+
 function leafletGlobal() {
   return (window as unknown as { L?: unknown }).L as any;
 }
@@ -33,6 +37,23 @@ function isNativeApp() {
   if (typeof window === "undefined") return false;
   const shell = (window as Window & { DriverShell?: { isNative?: boolean } }).DriverShell;
   return !!shell?.isNative;
+}
+
+function bearingDeg(from: { lat: number; lng: number }, to: { lat: number; lng: number }) {
+  const lat1 = (from.lat * Math.PI) / 180;
+  const lat2 = (to.lat * Math.PI) / 180;
+  const dLng = ((to.lng - from.lng) * Math.PI) / 180;
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+function arrowIconHtml(headingDeg: number) {
+  // CSS 默认三角朝上；heading：正北 0，顺时针
+  return `<div class="ants-nav-arrow" style="transform:rotate(${headingDeg}deg)">
+    <div class="ants-nav-arrow-tri"></div>
+    <div class="ants-nav-arrow-glow"></div>
+  </div>`;
 }
 
 function loadLeaflet(): Promise<any> {
@@ -74,6 +95,8 @@ export function DriverNavMap({
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
   const mapRef = useRef<any>(null);
+  const routeLatLngsRef = useRef<Array<[number, number]> | null>(null);
+  const viewModeRef = useRef<"street" | "overview">("street");
   const [error, setError] = useState("");
   const [warn, setWarn] = useState("");
   const [innerOpen, setInnerOpen] = useState(autoStart);
@@ -88,10 +111,13 @@ export function DriverNavMap({
   const [tileFail, setTileFail] = useState(false);
   const [mapReady, setMapReady] = useState(false);
   const [follow, setFollow] = useState(true);
+  /** street=局部跟车放大；overview=显示整段路线 */
+  const [viewMode, setViewMode] = useState<"street" | "overview">("street");
   const [native, setNative] = useState(false);
   const [mounted, setMounted] = useState(false);
   const followRef = useRef(true);
   followRef.current = follow;
+  viewModeRef.current = viewMode;
 
   useEffect(() => {
     setMounted(true);
@@ -105,13 +131,31 @@ export function DriverNavMap({
     }
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    // 等全屏 DOM 与 flex 尺寸就绪后再初始化 Leaflet，避免黑屏/小方块
     const id = window.setTimeout(() => setMapReady(true), 80);
     return () => {
       document.body.style.overflow = prev;
       window.clearTimeout(id);
     };
   }, [open]);
+
+  // 切换局部/全局时立刻调整视野
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !open) return;
+    if (viewMode === "overview" && routeLatLngsRef.current && routeLatLngsRef.current.length >= 2) {
+      try {
+        const L = leafletGlobal();
+        map.fitBounds(L.latLngBounds(routeLatLngsRef.current), { padding: [48, 48], maxZoom: 15 });
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    if (viewMode === "street" && pos) {
+      map.setView([pos.lat, pos.lng], STREET_ZOOM, { animate: true });
+      setFollow(true);
+    }
+  }, [viewMode, open]); // eslint-disable-line react-hooks/exhaustive-deps -- only on mode change
 
   useEffect(() => {
     if (!open || !mapReady || !ref.current) return;
@@ -122,6 +166,8 @@ export function DriverNavMap({
     let cancelled = false;
     let lastRouteAt = 0;
     let lastRouteFrom: { lat: number; lng: number } | null = null;
+    let lastPos: { lat: number; lng: number } | null = null;
+    let heading = 0;
     let routeBusy = false;
     let resizeObs: ResizeObserver | null = null;
 
@@ -132,12 +178,17 @@ export function DriverNavMap({
         const dest = destLat != null && destLng != null ? { lat: destLat, lng: destLng } : null;
         const center = dest && inVietnamBBox(dest.lat, dest.lng) ? [dest.lat, dest.lng] : [10.77, 106.7];
 
-        // 强制容器占满：Leaflet 依赖 offsetWidth/Height
         const el = ref.current;
         el.style.width = "100%";
         el.style.height = "100%";
 
-        map = L.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true }).setView(center, 15);
+        // 默认近景缩放，不 fit 整段路线
+        map = L.map(el, {
+          preferCanvas: true,
+          zoomControl: true,
+          attributionControl: true,
+          maxZoom: 19,
+        }).setView(center, STREET_ZOOM);
         mapRef.current = map;
         attachBaseTiles(L, map, () => setTileFail(true));
         if (dest) {
@@ -151,6 +202,17 @@ export function DriverNavMap({
           }).addTo(map);
         }
         map.on("dragstart", () => setFollow(false));
+        map.on("zoomstart", () => {
+          // 用户手动缩放时退出强制跟车缩放，但仍可跟车平移
+        });
+
+        const makeArrowIcon = (deg: number) =>
+          L.divIcon({
+            className: "ants-nav-arrow-wrap",
+            html: arrowIconHtml(deg),
+            iconSize: [36, 36],
+            iconAnchor: [18, 18],
+          });
 
         const refreshSize = () => {
           try {
@@ -175,8 +237,9 @@ export function DriverNavMap({
                 [from.lat, from.lng],
                 [dest!.lat, dest!.lng],
               ];
+          routeLatLngsRef.current = latlngs;
           if (routeLine) map.removeLayer(routeLine);
-          routeLine = L.polyline(latlngs, { color: "#2563eb", weight: 6, opacity: 0.92 }).addTo(map);
+          routeLine = L.polyline(latlngs, { color: "#2563eb", weight: 7, opacity: 0.95 }).addTo(map);
           setWarn("");
           setEta(
             t("nav.eta", "距{dest}约 {km} 公里 · {min} 分钟（越南路况）")
@@ -184,6 +247,14 @@ export function DriverNavMap({
               .replace("{km}", String(data.distanceKm))
               .replace("{min}", String(data.durationMin))
           );
+          // 仅在「全局」模式才 fit 整段；局部模式保持近景，不缩回全局
+          if (viewModeRef.current === "overview") {
+            try {
+              map.fitBounds(L.latLngBounds(latlngs), { padding: [48, 48], maxZoom: 15 });
+            } catch {
+              /* ignore */
+            }
+          }
         };
 
         const drawRoute = async (from: { lat: number; lng: number }, to: { lat: number; lng: number }, force = false) => {
@@ -223,26 +294,43 @@ export function DriverNavMap({
           }
         };
 
-        const applyHere = (here: { lat: number; lng: number }, speedKmh?: number | null) => {
+        const applyHere = (
+          here: { lat: number; lng: number },
+          speedKmh?: number | null,
+          gpsHeading?: number | null
+        ) => {
           setPos(here);
           setError("");
           if (speedKmh != null && Number.isFinite(speedKmh) && speedKmh >= 0) {
             setSpeedText(`${Math.round(speedKmh)} km/h`);
           }
+
+          if (gpsHeading != null && Number.isFinite(gpsHeading) && (speedKmh == null || speedKmh >= 1)) {
+            heading = ((gpsHeading % 360) + 360) % 360;
+          } else if (lastPos && haversineKm(lastPos, here) > 0.008) {
+            heading = bearingDeg(lastPos, here);
+          }
+          lastPos = here;
+
           if (!meMarker) {
-            meMarker = L.circleMarker([here.lat, here.lng], {
-              radius: 10,
-              color: "#15803d",
-              fillColor: "#22c55e",
-              fillOpacity: 1,
-              weight: 3,
+            meMarker = L.marker([here.lat, here.lng], {
+              icon: makeArrowIcon(heading),
+              zIndexOffset: 1000,
             }).addTo(map);
             if (dest) void drawRoute(here, dest, true);
-            map.setView([here.lat, here.lng], 16);
+            map.setView([here.lat, here.lng], STREET_ZOOM);
             refreshSize();
           } else {
             meMarker.setLatLng([here.lat, here.lng]);
-            if (followRef.current) map.panTo([here.lat, here.lng], { animate: true, duration: 0.35 });
+            meMarker.setIcon(makeArrowIcon(heading));
+            if (followRef.current && viewModeRef.current === "street") {
+              const z = speedKmh != null && speedKmh > 25 ? STREET_ZOOM_MOVING : STREET_ZOOM;
+              map.setView([here.lat, here.lng], Math.max(map.getZoom(), z - 0.5), { animate: true });
+              // 保持近景：若用户未切全局且缩放被拉太远，拉回街景
+              if (map.getZoom() < 15) map.setZoom(STREET_ZOOM);
+            } else if (followRef.current && viewModeRef.current === "overview") {
+              map.panTo([here.lat, here.lng], { animate: true, duration: 0.35 });
+            }
             if (dest) void drawRoute(here, dest, false);
           }
         };
@@ -273,7 +361,8 @@ export function DriverNavMap({
                 (p) =>
                   applyHere(
                     { lat: p.coords.latitude, lng: p.coords.longitude },
-                    Number.isFinite(p.coords.speed) && p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 3.6 : null
+                    Number.isFinite(p.coords.speed) && p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 3.6 : null,
+                    Number.isFinite(p.coords.heading) ? p.coords.heading : null
                   ),
                 () => {
                   if (!nativeFallback()) {
@@ -295,10 +384,11 @@ export function DriverNavMap({
           (p) =>
             applyHere(
               { lat: p.coords.latitude, lng: p.coords.longitude },
-              Number.isFinite(p.coords.speed) && p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 3.6 : null
+              Number.isFinite(p.coords.speed) && p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 3.6 : null,
+              Number.isFinite(p.coords.heading) ? p.coords.heading : null
             ),
           onGeoError,
-          { enableHighAccuracy: true, maximumAge: 4000, timeout: 15000 }
+          { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
         );
       } catch {
         setError(t("nav.map_fail", "地图加载失败"));
@@ -311,6 +401,7 @@ export function DriverNavMap({
       if (watchId) navigator.geolocation.clearWatch(watchId);
       if (map) map.remove();
       mapRef.current = null;
+      routeLatLngsRef.current = null;
     };
   }, [open, mapReady, destLat, destLng, destAddress, title, t]);
 
@@ -339,6 +430,26 @@ export function DriverNavMap({
     });
   };
 
+  const enterStreet = () => {
+    setViewMode("street");
+    setFollow(true);
+    if (pos && mapRef.current) mapRef.current.setView([pos.lat, pos.lng], STREET_ZOOM, { animate: true });
+  };
+
+  const enterOverview = () => {
+    setViewMode("overview");
+    const map = mapRef.current;
+    const line = routeLatLngsRef.current;
+    if (map && line && line.length >= 2) {
+      try {
+        const L = leafletGlobal();
+        map.fitBounds(L.latLngBounds(line), { padding: [48, 48], maxZoom: 15 });
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
   const fullscreen =
     open && mounted
       ? createPortal(
@@ -356,12 +467,19 @@ export function DriverNavMap({
                 ) : null}
               </div>
               <Space wrap>
+                <Button size="small" type={viewMode === "street" ? "primary" : "default"} onClick={enterStreet}>
+                  {t("nav.view_street", "局部路况")}
+                </Button>
+                <Button size="small" type={viewMode === "overview" ? "primary" : "default"} onClick={enterOverview}>
+                  {t("nav.view_overview", "显示全局")}
+                </Button>
                 <Button
                   size="small"
                   type={follow ? "primary" : "default"}
                   onClick={() => {
                     setFollow(true);
-                    if (pos && mapRef.current) mapRef.current.setView([pos.lat, pos.lng], 16);
+                    if (viewMode === "street") enterStreet();
+                    else if (pos && mapRef.current) mapRef.current.panTo([pos.lat, pos.lng]);
                   }}
                 >
                   {t("nav.follow", "跟车")}
@@ -376,6 +494,7 @@ export function DriverNavMap({
                     setOpen(false);
                     setEta("");
                     setSpeedText("");
+                    setViewMode("street");
                   }}
                 >
                   {t("nav.collapse", "收起")}
@@ -412,6 +531,7 @@ export function DriverNavMap({
             setWarn("");
             setTileFail(false);
             setFollow(true);
+            setViewMode("street");
             setOpen(true);
           }}
         >

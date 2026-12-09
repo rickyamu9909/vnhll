@@ -403,6 +403,51 @@ a {
   background: rgba(15, 23, 42, 0.92);
   pointer-events: none;
 }
+
+/* 导航三角箭头：尖端朝行驶方向（CSS rotate = GPS heading） */
+.ants-nav-arrow-wrap {
+  background: transparent !important;
+  border: none !important;
+}
+.ants-nav-arrow {
+  width: 36px;
+  height: 36px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+  will-change: transform;
+}
+.ants-nav-arrow-tri {
+  width: 0;
+  height: 0;
+  border-left: 11px solid transparent;
+  border-right: 11px solid transparent;
+  border-bottom: 26px solid #22c55e;
+  position: relative;
+  z-index: 2;
+}
+.ants-nav-arrow-tri::after {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 6px;
+  width: 0;
+  height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-bottom: 16px solid #14532d;
+}
+.ants-nav-arrow-glow {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(34, 197, 94, 0.35);
+  bottom: 2px;
+  z-index: 1;
+}
 .ants-track-fullscreen {
   position: fixed;
   inset: 0;
