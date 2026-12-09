@@ -231,7 +231,7 @@ export function DriverNavMap({
         }
 
         const applyRoute = (from: { lat: number; lng: number }, data: NavRouteData) => {
-          const latlngs = data.coordinates?.length
+          const latlngs: Array<[number, number]> = data.coordinates?.length
             ? data.coordinates
             : [
                 [from.lat, from.lng],
